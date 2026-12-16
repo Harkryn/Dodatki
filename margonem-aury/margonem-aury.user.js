@@ -1,0 +1,1319 @@
+// ==UserScript==
+// @name         Margonem – Aury postaci
+// @namespace    https://github.com/Harkryn/Dodatki
+// @version      2.0.0
+// @description  Kosmetyczne aury pixel-art wokół Twojej postaci w nowym interfejsie (NI): warstwowy obrys dopasowany do sprite'a z ditheringiem, pierścień pod stopami, iskierki, ogień, burza z piorunami, tęcza i ślad cienia. Tylko po stronie klienta – nic nie wysyła i niczego nie zmienia w logice gry.
+// @author       Harkryn
+// @match        https://*.margonem.pl/*
+// @match        https://*.margonem.com/*
+// @run-at       document-idle
+// @grant        none
+// @downloadURL  https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-aury/margonem-aury.user.js
+// @updateURL    https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-aury/margonem-aury.user.js
+// ==/UserScript==
+
+/*
+ * JAK TO DZIAŁA (sprawdzone w kodzie gry, main.min.js, grudzień 2026)
+ *
+ * Silnik NI ma własną pętlę (requestAnimationFrame z limitem FPS). W każdej klatce:
+ *   renderer.clearAllObjectToDraw() → A(dt): update wszystkiego, potem renderer.add(map, hero, npc, ...)
+ *   → API.callEvent(Engine.apiData.CALL_DRAW_ADD_TO_RENDERER) → j(): ctx.scale(zoom) + renderer.draw(ctx)
+ * renderer.draw sortuje obiekty po getOrder() (bohater: ry + 0.5) i woła obj.draw(ctx) na canvasie #GAME_CANVAS.
+ *
+ * Dodatek podpina się pod oficjalne zdarzenie dla dodatków (API.addCallbackToEvent) i w nim dokłada do renderera
+ * dwa własne obiekty: jeden z order tuż PRZED bohaterem (pierścień, obrys, dym), drugi tuż ZA nim (iskry, chmurka,
+ * piorun, przednia połowa wznoszących się pierścieni). Rysujemy na tym samym ctx, z tym samym zoomem i kamerą co
+ * gra. Niczego nie nadpisujemy w grze (tylko gdyby API zniknęło: zapasowo owijamy Engine.hero.getDrawableList).
+ *
+ * STYL: pixel-art jak grafiki gry. Wszystko jest rysowane w siatce pikseli gry (1 jednostka = 1 piksel mapy),
+ * bez rozmycia: półprzezroczystość to dithering (szachownica), obrys to warstwy liczone z mapy odległości
+ * od sylwetki (rdzeń 1 px → kolor → ciemniejsza ditherowana poświata).
+ */
+
+(function () {
+  'use strict';
+
+  const W = window;
+  if (W.__mgaAury) return;                    // druga kopia skryptu – nic nie rób
+  const VERSION = '2.0.0';
+  const LOG = '[Aury]';
+  const STORE_KEY = 'mga-settings-v1';
+  const TAU = Math.PI * 2;
+
+  /* =====================================================================
+   * 1. USTAWIENIA (localStorage)
+   * ===================================================================== */
+  const DEFAULTS = {
+    aura: 'arcane',        // id aury albo 'off'
+    intensity: 1,          // 0.2 – 1
+    particles: true,
+    ring: true,
+    trail: false,
+    panelOpen: true,
+    panelHidden: false,
+    panelX: null,
+    panelY: null
+  };
+
+  function loadSettings() {
+    let s = {};
+    try { s = JSON.parse(localStorage.getItem(STORE_KEY) || '{}') || {}; } catch (e) { s = {}; }
+    return Object.assign({}, DEFAULTS, s);
+  }
+  const S = loadSettings();
+  let saveTimer = 0;
+  function saveSettings() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e) { /* tryb prywatny itp. */ }
+    }, 150);
+  }
+
+  /* =====================================================================
+   * 2. NARZĘDZIA: losowość, szum, kolory, prymitywy pikselowe
+   * ===================================================================== */
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const pick = (arr) => arr[(Math.random() * arr.length) | 0];
+
+  function hash2(x, y) {
+    let h = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263)) | 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+  /** Gładki szum wartości 2D (0..1). */
+  function noise2(x, y) {
+    const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+    const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+    const a = hash2(xi, yi), b = hash2(xi + 1, yi), c = hash2(xi, yi + 1), d = hash2(xi + 1, yi + 1);
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+  }
+
+  const rgba = (hex, a = 255) => [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16), a];
+  function hslRgb(h, s, l) {
+    s /= 100; l /= 100;
+    const k = (n) => (n + h / 30) % 12;
+    const a = s * Math.min(l, 1 - l);
+    const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+    return [Math.round(f(0) * 255), Math.round(f(8) * 255), Math.round(f(4) * 255)];
+  }
+  /** Tablica 360 kolorów RGBA (po jednym na stopień odcienia) – do obrysu tęczy. */
+  function hueTable(s, l, a) {
+    const t = [];
+    for (let h = 0; h < 360; h++) { const c = hslRgb(h, s, l); c.push(a); t.push(c); }
+    return t;
+  }
+  const hueIdx = (h) => ((Math.round(h) % 360) + 360) % 360;
+  const hsl = (h, s, l) => 'hsl(' + hueIdx(h) + ',' + s + '%,' + l + '%)';
+
+  // Rysowanie pojedynczych pikseli z cache koloru (fillRect 1×1 w jednostkach mapy – ostre przy każdym zoomie).
+  let lastFill = null, lastCtx = null;
+  function fs(ctx, c) { if (c !== lastFill || ctx !== lastCtx) { ctx.fillStyle = c; lastFill = c; lastCtx = ctx; } }
+  function px(ctx, x, y, c) { fs(ctx, c); ctx.fillRect(x, y, 1, 1); }
+
+  /** Pikselowa elipsa (punkty uporządkowane kątem, bez duplikatów) – cache. */
+  const ellCache = new Map();
+  function ellipse(rx, ry) {
+    const key = rx * 1000 + ry;
+    let e = ellCache.get(key);
+    if (e) return e;
+    const xs = [], ys = [], seen = new Set();
+    const steps = Math.ceil(TAU * Math.max(rx, ry) * 2);
+    for (let i = 0; i < steps; i++) {
+      const a = i / steps * TAU;
+      const x = Math.round(Math.cos(a) * rx), y = Math.round(Math.sin(a) * ry);
+      const k = (x + 512) * 1024 + (y + 512);
+      if (seen.has(k)) continue;
+      seen.add(k); xs.push(x); ys.push(y);
+    }
+    const fx = [], fy = [];                     // wnętrze (do wypełnienia ditheringiem)
+    for (let y = -ry + 1; y <= ry - 1; y++) {
+      const half = Math.floor(rx * Math.sqrt(1 - (y / ry) * (y / ry))) - 1;
+      for (let x = -half; x <= half; x++) { fx.push(x); fy.push(y); }
+    }
+    e = { xs, ys, n: xs.length, fx, fy, fn: fx.length };
+    ellCache.set(key, e);
+    return e;
+  }
+
+  /** Linia Bresenhama → piksele (dopisywane do out jako płaska tablica). */
+  function rasterLine(x0, y0, x1, y1, out) {
+    x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1);
+    const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    let err = dx + dy;
+    for (let guard = 0; guard < 400; guard++) {
+      out.push(x0, y0);
+      if (x0 === x1 && y0 === y1) break;
+      const e2 = 2 * err;
+      if (e2 >= dy) { err += dy; x0 += sx; }
+      if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+    return out;
+  }
+  /** Zygzak (przesunięcie punktu środkowego) – punkty względne, potem rasteryzacja do pikseli. */
+  function boltPixels(x0, y0, x1, y1, disp, iters, horizontal) {
+    let pts = [x0, y0, x1, y1];
+    for (let it = 0; it < iters; it++) {
+      const np = [pts[0], pts[1]];
+      for (let i = 0; i < pts.length - 2; i += 2) {
+        const ax = pts[i], ay = pts[i + 1], bx = pts[i + 2], by = pts[i + 3];
+        const o = (Math.random() - 0.5) * disp;
+        np.push((ax + bx) / 2 + (horizontal ? o * 0.3 : o), (ay + by) / 2 + (horizontal ? o : o * 0.25), bx, by);
+      }
+      pts = np;
+      disp *= 0.55;
+    }
+    const out = [];
+    for (let i = 0; i < pts.length - 2; i += 2) rasterLine(pts[i], pts[i + 1], pts[i + 2], pts[i + 3], out);
+    return out;
+  }
+
+  /* =====================================================================
+   * 3. SYLWETKA: mapa odległości od sprite'a i pikselowy obrys
+   * Przy zmianie klatki animacji: sprite → offscreen canvas (z marginesem P) → alfa → mapa odległości
+   * (chamfer 3-4, w pikselach) → lista pikseli wokół sylwetki, krawędź, wnętrze, górna krawędź kolumn.
+   * Co klatkę: aura „cieniuje” każdy piksel wokół sylwetki (shade) → ImageData → jeden drawImage.
+   * ===================================================================== */
+  const Sil = (() => {
+    const P = 14;
+    const src = document.createElement('canvas');
+    const sctx = src.getContext('2d', { willReadFrequently: true });
+    const out = document.createElement('canvas');
+    const octx = out.getContext('2d');
+    let img = null, lastImg = null, lastKey = '';
+    // Cache analiz: każda klatka sprite'a (kierunek × krok) liczona tylko raz.
+    const imgIds = new WeakMap();
+    let nextImgId = 1;
+    const cache = new Map();
+    let dirty = true, lastRenderT = -1, lastShade = null;
+
+    const st = {
+      P, out, ready: false, readable: true, fw: 0, fh: 0, W: 0, H: 0,
+      candIdx: null, candD: null, n: 0,          // piksele z odległością 0 < d ≤ P
+      colTop: null,                               // pierwszy nieprzezroczysty wiersz kolumny (współrzędne pudełka)
+      edge: [], body: [],                         // współrzędne sprite'a (płaskie tablice)
+      bbox: { minX: 0, minY: 0, maxX: 0, maxY: 0 },
+      // zapas, gdy nie da się czytać pikseli (grafika z innej domeny bez CORS)
+      thin: document.createElement('canvas'), thick: document.createElement('canvas')
+    };
+
+    function analyze() {
+      const Wd = st.W, Hd = st.H, N = Wd * Hd;
+      const data = sctx.getImageData(0, 0, Wd, Hd).data;   // może rzucić SecurityError
+      const INF = 1e6, dist = new Float32Array(N);
+      const op = new Uint8Array(N);
+      for (let i = 0; i < N; i++) { op[i] = data[i * 4 + 3] > 60 ? 1 : 0; dist[i] = op[i] ? 0 : INF; }
+      // chamfer 3-4: dwa przejścia
+      for (let y = 0; y < Hd; y++) {
+        for (let x = 0; x < Wd; x++) {
+          const i = y * Wd + x; let d = dist[i];
+          if (d === 0) continue;
+          if (x > 0) d = Math.min(d, dist[i - 1] + 3);
+          if (y > 0) {
+            d = Math.min(d, dist[i - Wd] + 3);
+            if (x > 0) d = Math.min(d, dist[i - Wd - 1] + 4);
+            if (x < Wd - 1) d = Math.min(d, dist[i - Wd + 1] + 4);
+          }
+          dist[i] = d;
+        }
+      }
+      for (let y = Hd - 1; y >= 0; y--) {
+        for (let x = Wd - 1; x >= 0; x--) {
+          const i = y * Wd + x; let d = dist[i];
+          if (d === 0) continue;
+          if (x < Wd - 1) d = Math.min(d, dist[i + 1] + 3);
+          if (y < Hd - 1) {
+            d = Math.min(d, dist[i + Wd] + 3);
+            if (x < Wd - 1) d = Math.min(d, dist[i + Wd + 1] + 4);
+            if (x > 0) d = Math.min(d, dist[i + Wd - 1] + 4);
+          }
+          dist[i] = d;
+        }
+      }
+      // Odległość w pionie do sylwetki poniżej (płomienie rosną tylko nad głową i barkami).
+      const below = new Int16Array(N);
+      for (let x = 0; x < Wd; x++) {
+        let last = -1;
+        for (let y = Hd - 1; y >= 0; y--) {
+          const i = y * Wd + x;
+          if (op[i]) last = y;
+          below[i] = last < 0 ? 999 : last - y;
+        }
+      }
+      const ci = [], cd = [], cv = [];
+      for (let i = 0; i < N; i++) {
+        const d = dist[i] / 3;
+        if (d > 0 && d <= P) { ci.push(i); cd.push(d); cv.push(below[i]); }
+      }
+      st.candIdx = Int32Array.from(ci);
+      st.candD = Float32Array.from(cd);
+      st.candV = Int16Array.from(cv);
+      st.n = ci.length;
+
+      const colTop = new Int16Array(Wd).fill(32767);
+      let minX = Wd, minY = Hd, maxX = -1, maxY = -1;
+      const edge = [], body = [];
+      for (let y = 0; y < Hd; y++) {
+        for (let x = 0; x < Wd; x++) {
+          const i = y * Wd + x;
+          if (!op[i]) continue;
+          if (y < colTop[x]) colTop[x] = y;
+          if (x < minX) minX = x; if (x > maxX) maxX = x;
+          if (y < minY) minY = y; if (y > maxY) maxY = y;
+          if (!op[i - 1] || !op[i + 1] || !op[i - Wd] || !op[i + Wd]) edge.push(x - P, y - P);
+          else body.push(x - P, y - P);
+        }
+      }
+      st.colTop = colTop;
+      const thin = (arr, max) => {
+        const n = arr.length / 2, step = Math.max(1, Math.floor(n / max)), r = [];
+        for (let i = 0; i < n; i += step) r.push(arr[i * 2], arr[i * 2 + 1]);
+        return r;
+      };
+      st.edge = thin(edge, 96);
+      st.body = thin(body, 96);
+      if (maxX < 0) { st.bbox = { minX: 0, minY: 0, maxX: st.fw - 1, maxY: st.fh - 1 }; st.edge = [st.fw / 2, st.fh / 2]; st.body = st.edge; }
+      else st.bbox = { minX: minX - P, minY: minY - P, maxX: maxX - P, maxY: maxY - P };
+      if (!st.edge.length) st.edge = [st.fw / 2, st.fh / 2];
+      if (!st.body.length) st.body = st.edge;
+    }
+
+    function dilate(dst, r) {
+      const w = st.W, h = st.H;
+      if (dst.width !== w || dst.height !== h) { dst.width = w; dst.height = h; }
+      const c = dst.getContext('2d');
+      c.clearRect(0, 0, w, h);
+      for (let rr = 1; rr <= r; rr++) {
+        for (let a = 0; a < 8; a++) c.drawImage(src, Math.round(Math.cos(a * Math.PI / 4) * rr), Math.round(Math.sin(a * Math.PI / 4) * rr));
+      }
+      c.drawImage(src, 0, 0);
+      c.globalCompositeOperation = 'source-in';
+      c.fillStyle = '#fff';
+      c.fillRect(0, 0, w, h);
+      c.globalCompositeOperation = 'source-over';
+    }
+
+    /** Wywoływane co klatkę; przelicza tylko, gdy zmieniła się klatka sprite'a. */
+    const FIELDS = ['candIdx', 'candD', 'candV', 'n', 'colTop', 'edge', 'body', 'bbox'];
+    st.update = function (image, sx, sy, fw, fh) {
+      const key = sx + '|' + sy + '|' + fw + '|' + fh;
+      if (st.ready && image === lastImg && key === lastKey) return;
+      lastImg = image; lastKey = key; dirty = true;
+      st.fw = fw; st.fh = fh; st.W = fw + 2 * P; st.H = fh + 2 * P;
+      if (out.width !== st.W || out.height !== st.H) { out.width = st.W; out.height = st.H; img = null; }
+      let id = imgIds.get(image);
+      if (!id) { id = nextImgId++; imgIds.set(image, id); }
+      const ck = id + '|' + key;
+      const hit = st.readable && cache.get(ck);
+      if (hit) { for (const f of FIELDS) st[f] = hit[f]; st.ready = true; return; }
+      if (src.width !== st.W || src.height !== st.H) { src.width = st.W; src.height = st.H; } else sctx.clearRect(0, 0, st.W, st.H);
+      sctx.drawImage(image, sx, sy, fw, fh, P, P, fw, fh);
+      if (st.readable) {
+        try {
+          analyze();
+          if (cache.size > 64) cache.clear();
+          const o = {}; for (const f of FIELDS) o[f] = st[f];
+          cache.set(ck, o);
+        } catch (e) { st.readable = false; console.warn(LOG, 'nie da się czytać pikseli postaci – uproszczony obrys.', e); }
+      }
+      if (!st.readable) {
+        dilate(st.thin, 1); dilate(st.thick, 3);
+        st.bbox = { minX: fw * 0.2, minY: fh * 0.12, maxX: fw * 0.8, maxY: fh - 2 };
+        st.edge = []; for (let i = 0; i < 32; i++) { const a = i / 32 * TAU; st.edge.push(fw / 2 + Math.cos(a) * fw * 0.3, fh * 0.56 + Math.sin(a) * fh * 0.42); }
+        st.body = st.edge;
+        st.colTop = new Int16Array(st.W).fill(32767);
+      }
+      st.ready = true;
+    };
+
+    st.reset = function () { st.ready = false; lastImg = null; lastKey = ''; dirty = true; };
+
+    /** Pikselowy obrys: shade(d, x, y, F, v) → [r,g,b,a] albo null. Zwraca canvas do narysowania w (x-P, y-P).
+     *  Odświeżany najwyżej 30×/s (i zawsze po zmianie klatki sprite'a lub aury). */
+    st.render = function (shade, F) {
+      if (!dirty && shade === lastShade && F.t - lastRenderT < 1 / 30 && F.t >= lastRenderT) return out;
+      dirty = false; lastShade = shade; lastRenderT = F.t;
+      if (!img) img = octx.createImageData(st.W, st.H);
+      const data = img.data, Wd = st.W, ci = st.candIdx, cd = st.candD, cv = st.candV;
+      data.fill(0);
+      for (let k = 0; k < st.n; k++) {
+        const i = ci[k];
+        const c = shade(cd[k], i % Wd, (i / Wd) | 0, F, cv[k]);
+        if (!c) continue;
+        const o = i * 4;
+        data[o] = c[0]; data[o + 1] = c[1]; data[o + 2] = c[2]; data[o + 3] = c[3];
+      }
+      octx.putImageData(img, 0, 0);
+      return out;
+    };
+
+    /** Zapasowy obrys (maski bez czytania pikseli). */
+    const tint = document.createElement('canvas');
+    const tctx = tint.getContext('2d');
+    st.tinted = function (mask, color) {
+      const w = mask.width, h = mask.height;
+      if (tint.width !== w || tint.height !== h) { tint.width = w; tint.height = h; } else tctx.clearRect(0, 0, w, h);
+      tctx.drawImage(mask, 0, 0);
+      tctx.globalCompositeOperation = 'source-in';
+      tctx.fillStyle = color;
+      tctx.fillRect(0, 0, w, h);
+      tctx.globalCompositeOperation = 'source-over';
+      return tint;
+    };
+
+    return st;
+  })();
+
+  /* =====================================================================
+   * 4. CZĄSTECZKI (pula obiektów, limit 80, współrzędne świata w pikselach mapy, rysowane pikselami)
+   * ===================================================================== */
+  const T_STAR = 1, T_XSTAR = 2, T_PIX = 3, T_TRI = 4, T_ORING = 5, T_STREAK = 6, T_SMOKE = 7, T_EMBER = 8;
+  const UNDER_L = 0, OVER_L = 1;
+  const EMBER_COLORS = ['#fffbe0', '#fff2a0', '#ffd860', '#ffb030', '#ff8a20', '#e85a14', '#b03a10', '#7a2408'];
+
+  const Particles = (() => {
+    const MAX = 80;
+    const pool = [];
+    for (let i = 0; i < MAX; i++) pool.push({ alive: false, type: 0, layer: 1, x: 0, y: 0, vx: 0, vy: 0, ay: 0, life: 0, max: 1, size: 1, color: '#fff', seed: 0 });
+    let alive = 0, cursor = 0;
+
+    function spawn(type, x, y, vx, vy, life, size, color, layer, ay) {
+      if (alive >= MAX) return null;
+      for (let i = 0; i < MAX; i++) {
+        const p = pool[(cursor + i) % MAX];
+        if (p.alive) continue;
+        cursor = (cursor + i + 1) % MAX;
+        p.alive = true; p.type = type; p.x = x; p.y = y; p.vx = vx; p.vy = vy;
+        p.life = 0; p.max = life; p.size = size; p.color = color || '#fff';
+        p.layer = layer === undefined ? OVER_L : layer; p.ay = ay || 0; p.seed = Math.random();
+        alive++;
+        return p;
+      }
+      return null;
+    }
+
+    function update(dt) {
+      for (let i = 0; i < MAX; i++) {
+        const p = pool[i];
+        if (!p.alive) continue;
+        p.life += dt;
+        if (p.life >= p.max) { p.alive = false; alive--; continue; }
+        p.vy += p.ay * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+      }
+    }
+
+    function clear() { for (let i = 0; i < MAX; i++) pool[i].alive = false; alive = 0; }
+
+    function draw(ctx, layer, camX, camY, I) {
+      if (!alive) return;
+      for (let i = 0; i < MAX; i++) {
+        const p = pool[i];
+        if (!p.alive || p.layer !== layer) continue;
+        const k = p.life / p.max;
+        const x = Math.round(p.x - camX), y = Math.round(p.y - camY);
+        ctx.globalAlpha = I * (k > 0.75 ? (1 - k) / 0.25 : 1);
+        switch (p.type) {
+          case T_STAR: {                         // 4-ramienna gwiazdka „+”: rośnie i maleje
+            const L = Math.round(p.size * Math.sin(Math.PI * k));
+            px(ctx, x, y, L > 0 ? '#ffffff' : p.color);
+            for (let a = 1; a <= L; a++) {
+              const c = a === L && L > 1 ? p.color : (a === 1 ? p.color : p.color);
+              px(ctx, x + a, y, c); px(ctx, x - a, y, c); px(ctx, x, y + a, c); px(ctx, x, y - a, c);
+            }
+            break;
+          }
+          case T_XSTAR: {                        // mały krzyżyk „x”
+            const L = Math.max(1, Math.round(p.size * Math.sin(Math.PI * k)));
+            px(ctx, x, y, p.color);
+            for (let a = 1; a <= L; a++) { px(ctx, x + a, y + a, p.color); px(ctx, x - a, y - a, p.color); px(ctx, x + a, y - a, p.color); px(ctx, x - a, y + a, p.color); }
+            break;
+          }
+          case T_PIX:
+            fs(ctx, p.color); ctx.fillRect(x, y, p.size, p.size);
+            break;
+          case T_TRI: {                          // trójkącik „⊳” / „⊲”
+            const s = p.vx >= 0 ? 1 : -1;
+            fs(ctx, p.color);
+            ctx.fillRect(x, y - 1, 1, 3); ctx.fillRect(x + s, y, 1, 1);
+            break;
+          }
+          case T_ORING:                          // kółeczko „o”
+            fs(ctx, p.color);
+            ctx.fillRect(x - 1, y, 1, 1); ctx.fillRect(x + 1, y, 1, 1); ctx.fillRect(x, y - 1, 1, 1); ctx.fillRect(x, y + 1, 1, 1);
+            break;
+          case T_STREAK: {                       // pionowa kreska: iskra w górę / kropla w dół
+            fs(ctx, p.color);
+            const dir = p.vy < 0 ? 1 : -1;     // ogon za ruchem
+            ctx.fillRect(x, dir > 0 ? y : y - p.size + 1, 1, p.size);
+            break;
+          }
+          case T_EMBER:                          // drobina ognia: kolor gaśnie z wiekiem
+            fs(ctx, EMBER_COLORS[Math.min(7, (k * 8) | 0)]);
+            ctx.fillRect(x, y, 1, p.size);
+            break;
+          case T_SMOKE: {                        // ditherowany kłąb cienia
+            const r = 1 + Math.round(k * p.size);
+            const drop = k * 0.8;
+            for (let dy = -r; dy <= r; dy++) {
+              for (let dx = -r; dx <= r; dx++) {
+                if (Math.abs(dx) + Math.abs(dy) > r) continue;
+                if (((x + dx + y + dy) & 1) !== 0) continue;
+                if (hash2(dx * 7 + ((p.seed * 1e4) | 0), dy) < drop) continue;
+                px(ctx, x + dx, y + dy, (Math.abs(dx) + Math.abs(dy)) < r ? p.color : '#1a0f26');
+              }
+            }
+            if (p.seed < 0.3 && k < 0.6) px(ctx, x, y - 1, '#ff9ae8');
+            break;
+          }
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    return { spawn, update, clear, draw, count: () => alive };
+  })();
+
+  /* =====================================================================
+   * 5. DEFINICJE AUR
+   * Każda aura to obiekt konfiguracyjny:
+   *   prep(F, X)            – przygotowanie klatki (puls, kolumny płomieni, odcień…)
+   *   shade(d, x, y, F)     – kolor piksela obrysu w odległości d od sylwetki ([r,g,b,a] albo null)
+   *   fallback              – [kolor rdzenia, kolor obwódki] gdy nie da się czytać pikseli
+   *   ground(ctx, X, st)    – pierścień na ziemi (pod postacią; przełącznik „Pierścień”)
+   *   under(ctx, X, st)     – inne rzeczy pod postacią (tylne połowy pierścieni, fala uderzeniowa)
+   *   over(ctx, X, st)      – nad postacią (przednie połowy, chmurka, piorun, łuki elektryczne)
+   *   spawn(X, st)          – cząsteczki (tylko gdy włączone)
+   *   tick(X, st)           – logika co klatkę (timery)
+   * X = kontekst: t, dt, I, H (geometria ekranu), edge(), body(), feet(), emit(), rate(), F
+   * ===================================================================== */
+  const chk = (x, y, ph) => ((x + y + ph) & 1) === 0;
+
+  // Paleta: Arkana
+  const A = {
+    core1: rgba('#ffffff'), core2: rgba('#ffd8ff'), mag: rgba('#e070ff'), vio: rgba('#a040ee'),
+    ind1: rgba('#6a3ad6', 235), ind2: rgba('#3d2ca6', 225), ind3: rgba('#2c2690', 205)
+  };
+  // Ogień
+  const Fp = {
+    core: rgba('#fff8c8'), yel: rgba('#ffd23a'), ora: rgba('#ff9a1e'), red: rgba('#e8561a'),
+    dark: rgba('#a8301a', 215), dark2: rgba('#6e1e10', 190)
+  };
+  // Burza
+  const Sp = {
+    core: rgba('#ffffff'), cyan: rgba('#aef2ff'), blue: rgba('#4aa8ff'), b1: rgba('#3a80ec', 235),
+    b2: rgba('#2452c0', 225), b3: rgba('#1f40a8', 200), white: rgba('#ffffff')
+  };
+  // Tęcza: poziomy jasności dla warstw obrysu
+  const RB = [hueTable(100, 82, 255), hueTable(100, 64, 255), hueTable(95, 54, 245), hueTable(90, 50, 215)];
+
+  /** Wspólne: pierścień „wznoszący się” – tylna połowa pod postacią, przednia nad. */
+  function drawRisingRing(ctx, X, ring, front) {
+    const H = X.H;
+    const k = (X.t - ring.t0) / ring.dur;
+    if (k < 0 || k >= 1) return;
+    const span = H.feetY - H.headY + 3;
+    const cy = Math.round(H.feetY - span * k);
+    const rx = Math.round(H.rx * (1 - 0.12 * k)), ry = Math.max(2, Math.round(rx / 3.3));
+    const e = ellipse(rx, ry);
+    const fade = k > 0.7 ? (k - 0.7) / 0.3 : 0;
+    for (let i = 0; i < e.n; i++) {
+      const y = e.ys[i];
+      if (front ? y < 0 : y >= 0) continue;
+      if (fade && hash2(i, ring.id) < fade) continue;
+      px(ctx, H.cx + e.xs[i], cy + y, (i % 6 === 0) ? '#ffb8f4' : '#ffffff');
+    }
+  }
+
+  const AURAS = [
+    {
+      id: 'arcane',
+      name: 'Arkana (fiolet/róż)',
+      fallback: ['#ffd8ff', '#c050ff'],
+      prep(F) {
+        F.pulse = 0.5 + 0.5 * Math.sin(F.t * TAU / 1.6);
+        F.halo = 5.3 + 1.1 * F.pulse;
+        F.ph = 0;
+      },
+      shade(d, x, y, F) {
+        if (d <= 1.01) return F.pulse > 0.55 ? A.core1 : A.core2;
+        if (d <= 2.01) return A.mag;
+        if (d <= 2.9) return A.vio;
+        if (d <= 4.2) return chk(x, y, F.ph) ? A.ind1 : A.ind2;
+        if (d <= F.halo) return chk(x, y, F.ph) ? A.ind3 : null;
+        return null;
+      },
+      ground(ctx, X) {
+        const H = X.H, e = ellipse(H.rx, H.ry), t = X.t;
+        for (let i = 0; i < e.fn; i++) {                      // wnętrze: ditherowane, wędrujące „runy”
+          const x = e.fx[i], y = e.fy[i];
+          if (!chk(x, y, 0)) continue;
+          const a = Math.atan2(y * 3, x);
+          const v = Math.sin(a * 4 - t * 3) + 0.6 * (noise2(x * 0.5 + t * 2, y * 0.8) - 0.5);
+          if (v < -0.2) continue;
+          px(ctx, H.cx + x, H.feetY + y, v > 0.55 ? '#ff8af0' : '#a24ce8');
+        }
+        for (let i = 0; i < e.n; i++) px(ctx, H.cx + e.xs[i], H.feetY + e.ys[i], '#f6e8ff');
+      },
+      tick(X, st) {
+        if (!st.rings) { st.rings = []; st.next = X.t + 0.2; st.id = 0; }
+        if (X.t >= st.next) { st.rings.push({ t0: X.t, dur: 1.25, id: ++st.id }); st.next = X.t + 1.45; }
+        while (st.rings.length && X.t - st.rings[0].t0 > st.rings[0].dur) st.rings.shift();
+      },
+      under(ctx, X, st) { if (st.rings) for (const r of st.rings) drawRisingRing(ctx, X, r, false); },
+      over(ctx, X, st) { if (st.rings) for (const r of st.rings) drawRisingRing(ctx, X, r, true); },
+      spawn(X) {
+        X.rate('star', 6, () => {
+          const p = Math.random() < 0.55 ? X.body() : X.edge();
+          X.emit(T_STAR, p[0] + rand(-2, 2), p[1] + rand(-2, 2), rand(-3, 3), rand(-10, -3), rand(0.5, 0.9), pick([2, 2, 3]),
+            pick(['#ffffff', '#c8ffff', '#ffb0f0', '#e8a0ff']));
+        });
+        X.rate('tri', 1.8, () => {
+          const p = X.edge(), s = p[0] < X.H.camX + X.H.cx ? -1 : 1;
+          X.emit(T_TRI, p[0] + s * rand(4, 9), p[1] + rand(-3, 3), s * rand(4, 9), rand(-6, -1), rand(0.6, 1), 1, pick(['#ff9ae6', '#ffc8f4']));
+        });
+        X.rate('x', 1.5, () => {
+          const p = X.edge(), s = p[0] < X.H.camX + X.H.cx ? -1 : 1;
+          X.emit(T_XSTAR, p[0] + s * rand(5, 11), p[1] + rand(-3, 3), 0, rand(-6, -2), rand(0.5, 0.8), 1, '#ffc0f0');
+        });
+        X.rate('o', 0.6, () => {
+          const H = X.H;
+          X.emit(T_ORING, H.camX + H.cx + pick([-1, 1]) * rand(7, 12), H.camY + H.headY + rand(-2, 4), 0, rand(-5, -2), rand(0.7, 1.1), 1, '#e070ff');
+        });
+      }
+    },
+    {
+      id: 'rainbow',
+      name: 'Tęcza (RGB)',
+      fallback: ['#ffffff', '#ff60c0'],
+      prep(F) {
+        F.hue = (F.t / 2.6 * 360) % 360;
+        F.halo = 5.2 + 0.8 * Math.sin(F.t * TAU / 1.4);
+      },
+      shade(d, x, y, F) {
+        const h = F.hue + ((y - Sil.P) / Sil.fh) * 100;      // góra i dół sylwetki w innych odcieniach
+        if (d <= 1.01) return RB[0][hueIdx(h)];
+        if (d <= 2.01) return RB[1][hueIdx(h + 35)];
+        if (d <= 2.9) return RB[2][hueIdx(h + 70)];
+        if (d <= 4.2) return chk(x, y, 0) ? RB[3][hueIdx(h + 100)] : null;
+        if (d <= F.halo) return chk(x, y, 0) && ((x >> 1) + (y >> 1)) & 1 ? RB[3][hueIdx(h + 130)] : null;
+        return null;
+      },
+      ground(ctx, X) {
+        const H = X.H, e = ellipse(H.rx, H.ry), rot = X.t * 120;
+        for (let i = 0; i < e.n; i++) {                      // kolorowe kreski obracające się wokół
+          if ((i + ((X.t * 10) | 0)) % 3 === 2) continue;
+          const a = Math.atan2(e.ys[i] * 3, e.xs[i]) * 180 / Math.PI;
+          px(ctx, H.cx + e.xs[i], H.feetY + e.ys[i], hsl(a + rot, 100, 66));
+        }
+      },
+      spawn(X) {
+        const h = (X.t / 2.6 * 360) % 360;
+        X.rate('star', 7, () => {
+          const p = Math.random() < 0.4 ? X.body() : (Math.random() < 0.5 ? X.edge() : X.ringPoint());
+          X.emit(T_STAR, p[0] + rand(-3, 3), p[1] + rand(-2, 2), rand(-3, 3), rand(-9, -2), rand(0.55, 0.95), pick([2, 3, 3]),
+            pick(['#fff6b0', '#ffc8f0', '#c8fff0', '#ffffff', hsl(h + rand(-40, 40), 100, 82)]));
+        });
+      }
+    },
+    {
+      id: 'fire',
+      name: 'Ogień',
+      fallback: ['#fff4b0', '#ff9a20'],
+      prep(F) {
+        const Wd = Sil.W, Hd = Sil.H;
+        if (!F.tongue || F.tongue.length !== Wd) { F.tongue = new Float32Array(Wd); F.colN = new Float32Array(Wd); }
+        if (!F.rowN || F.rowN.length !== Hd) F.rowN = new Float32Array(Hd);
+        for (let x = 0; x < Wd; x++) {
+          const n = noise2(x * 0.42, F.t * 2.3), n2 = noise2(x * 0.9 + 7.3, F.t * 4.1);
+          F.tongue[x] = Math.max(0, n - 0.3) * 15 + n2 * 2.2;
+          F.colN[x] = noise2(x * 0.6 + 2.7, F.t * 3.3);
+        }
+        // migotanie krawędzi: szum liczony raz na wiersz i raz na kolumnę (nie na każdy piksel)
+        for (let y = 0; y < Hd; y++) F.rowN[y] = noise2(y * 0.5 + F.t * 7, 5.1);
+        F.feetRow = Sil.bbox.maxY + Sil.P;
+      },
+      shade(d, x, y, F, v) {
+        let lim = 2.4 + 0.8 * F.rowN[y] + 0.6 * F.colN[x];
+        if (v <= d * 1.35 + 1) lim += F.tongue[x];           // sylwetka tuż pod pikselem → język ognia
+        if (y > F.feetRow - 1) lim = Math.min(lim, 1.6);
+        if (d > lim + 1.2) return null;
+        if (d <= 1.01) return Fp.core;
+        const r = d / lim;
+        if (r <= 0.55) return Fp.yel;
+        if (r <= 0.8) return Fp.ora;
+        if (r <= 1) return Fp.red;
+        return chk(x, y, 0) ? Fp.dark : null;
+      },
+      ground(ctx, X, st) {
+        const H = X.H, e = ellipse(H.rx, H.ry), t = X.t;
+        for (let i = 0; i < e.fn; i++) {                      // żar: ditherowane wypełnienie
+          const x = e.fx[i], y = e.fy[i];
+          if (!chk(x, y, 0)) continue;
+          const v = noise2(x * 0.35 + t * 1.5, y * 0.6 - t * 2);
+          px(ctx, H.cx + x, H.feetY + y, v > 0.55 ? '#ffb02a' : (v > 0.3 ? '#ff7a1a' : '#c03412'));
+        }
+        for (let i = 0; i < e.n; i++) px(ctx, H.cx + e.xs[i], H.feetY + e.ys[i], (i % 5 === 0) ? '#fff2b0' : '#ffd860');
+        // rozchodzący się drugi pierścień (puls)
+        const k = (t % 1.1) / 1.1;
+        const rx = H.rx + Math.round(k * 7), ry = Math.max(2, Math.round(rx / 3));
+        const e2 = ellipse(rx, ry);
+        for (let i = 0; i < e2.n; i++) {
+          if (hash2(i, (t / 1.1) | 0) < k) continue;
+          px(ctx, H.cx + e2.xs[i], H.feetY + e2.ys[i], '#ffc850');
+        }
+      },
+      spawn(X) {
+        X.rate('spark', 7, () => {
+          const p = X.edge();
+          X.emit(T_STREAK, p[0], p[1] - rand(0, 4), rand(-3, 3), rand(-34, -20), rand(0.4, 0.75), pick([2, 3]), pick(['#fff4c0', '#ffe080', '#ffffff']));
+        });
+        X.rate('ember', 5, () => {
+          const p = X.edge();
+          X.emit(T_EMBER, p[0], p[1], rand(-5, 5), rand(-26, -14), rand(0.6, 1), 1);
+        });
+      }
+    },
+    {
+      id: 'storm',
+      name: 'Lód / Elektryczność',
+      fallback: ['#ffffff', '#60c0ff'],
+      prep(F) {
+        F.halo = 5.4 + 0.7 * Math.sin(F.t * TAU / 1.3);
+        F.ph = ((F.t * 7) | 0) & 1;                           // elektryczne migotanie ditheringu
+        F.seed = (F.t * 20) | 0;
+      },
+      shade(d, x, y, F) {
+        if (d <= 1.01) return Sp.core;
+        if (d <= 2.01) return Sp.cyan;
+        if (d <= 2.9) return Sp.blue;
+        if (d > 2 && d <= F.halo && hash2(x * 31 + F.seed, y) < 0.012) return Sp.white;   // trzaski
+        if (d <= 4.2) return chk(x, y, F.ph) ? Sp.b1 : Sp.b2;
+        if (d <= F.halo) return chk(x, y, F.ph) ? Sp.b3 : null;
+        return null;
+      },
+      ground(ctx, X) {
+        const H = X.H, e = ellipse(H.rx, H.ry), off = (X.t * 8) | 0;
+        for (let i = 0; i < e.n; i++) {
+          if ((i + off) % 3 === 2) continue;
+          px(ctx, H.cx + e.xs[i], H.feetY + e.ys[i], '#e8fbff');
+        }
+      },
+      tick(X, st) {
+        if (st.next === undefined) { st.next = X.t + rand(1.2, 2.5); st.cloudFlash = 0; }
+        if (!st.strike && X.t >= st.next) {
+          st.strike = { t0: X.t, dur: rand(0.16, 0.24), pix: null, regen: 0 };
+          st.shock = { t0: X.t };
+          st.next = X.t + rand(3, 6);
+          st.cloudFlash = 1;
+          if (S.particles) {
+            for (let i = 0; i < 8; i++) {
+              const f = X.feet();
+              X.emit(T_STREAK, f[0], f[1] - rand(0, 2), rand(-25, 25), rand(-30, -10), rand(0.2, 0.4), 2, pick(['#ffffff', '#9fe6ff']));
+            }
+          }
+        }
+        if (st.strike && X.t - st.strike.t0 > st.strike.dur) st.strike = null;
+        if (st.shock && X.t - st.shock.t0 > 0.5) st.shock = null;
+        st.cloudFlash = Math.max(0, st.cloudFlash - X.dt * 5);
+        // łuki elektryczne po ziemi: krótko widoczne, z przerwami
+        if (!st.arcs || X.t >= st.arcs.until) {
+          const on = !st.arcs || !st.arcs.on;
+          st.arcs = { on, until: X.t + (on ? rand(0.09, 0.16) : rand(0.08, 0.35)), pix: [] };
+          if (on) {
+            const n = Math.random() < 0.5 ? 1 : 2;
+            for (let i = 0; i < n; i++) {
+              const s = Math.random() < 0.5 ? -1 : 1;
+              st.arcs.pix.push(boltPixels(s * 3, 0, s * rand(11, 20), rand(-2, 2), 4, 3, true));
+            }
+          }
+        }
+        if (S.particles && Math.random() < X.dt * 1.6) {       // kropla z chmurki
+          const H = X.H;
+          X.emit(T_STREAK, H.camX + H.cx + rand(-9, 9), H.camY + H.headY - 6, 0, rand(60, 80), rand(0.22, 0.32), 3, '#d8f4ff');
+        }
+      },
+      under(ctx, X, st) {
+        if (!st.shock) return;
+        const H = X.H, k = (X.t - st.shock.t0) / 0.5;
+        const rx = Math.round(H.rx + k * H.rx * 1.3), ry = Math.max(2, Math.round(rx / 3));
+        const e = ellipse(rx, ry);
+        for (let i = 0; i < e.n; i++) {
+          if (hash2(i, 77) < k * 0.9) continue;
+          px(ctx, H.cx + e.xs[i], H.feetY + e.ys[i], '#ffffff');
+        }
+      },
+      over(ctx, X, st) {
+        const H = X.H, t = X.t;
+        // łuki po ziemi
+        if (st.arcs && st.arcs.on) {
+          for (const arc of st.arcs.pix) {
+            for (let i = 0; i < arc.length; i += 2) {
+              const x = H.cx + arc[i], y = H.feetY + arc[i + 1];
+              if (chk(x, y, 0)) px(ctx, x, y - 1, '#7fdcff');
+              px(ctx, x, y, '#ffffff');
+            }
+          }
+        }
+        // chmurka: ditherowana, ciemnoniebieska, z jaśniejszym wierzchem
+        const cx = H.cx, cy = H.headY - 8 + Math.round(Math.sin(t * 1.5));
+        const fl = Math.max(st.cloudFlash, st.strike ? 0.6 : 0);
+        const bump = (dx, c, w, hgt) => hgt * Math.exp(-((dx - c) * (dx - c)) / (2 * w * w));
+        for (let dx = -14; dx <= 14; dx++) {
+          const ax = Math.abs(dx);
+          // trzy „garby” chmurki, lekko falujące
+          const hgt = bump(dx, -7, 3.2, 4) + bump(dx, 0, 3.8, 6) + bump(dx, 7, 3.2, 4.5) + 0.6 * Math.sin(t * 1.3 + dx * 0.5);
+          const top = -Math.round(hgt);
+          const bot = ax > 11 ? 0 : 1;
+          if (top > bot) continue;
+          for (let dy = top; dy <= bot; dy++) {
+            const x = cx + dx, y = cy + dy;
+            const inner = dy > top && dy < bot && ax < 11;
+            if (!inner && !chk(x, y, 0)) continue;                 // brzegi tylko w ditheringu
+            let c;
+            if (dy === top) c = fl > 0.3 ? '#e8f8ff' : '#5f7fe4';
+            else if (dy === top + 1) c = fl > 0.3 ? '#bfe6ff' : (chk(x, y, 0) ? '#3a58b4' : '#2a3f8c');
+            else c = chk(x, y, 0) ? (fl > 0.3 ? '#a8dcff' : '#26398a') : (fl > 0.3 ? '#6aa8f0' : '#18214f');
+            px(ctx, x, y, c);
+          }
+        }
+        // piorun z chmurki w postać
+        if (st.strike) {
+          const s = st.strike;
+          if (!s.pix || t >= s.regen) {
+            const targetY = Math.round((H.headY + (H.feetY - H.headY) * 0.35) - (cy + 2));
+            s.pix = boltPixels(0, 0, rand(-2, 2), targetY, 10, 4, false);
+            const m = 2 * ((s.pix.length / 4) | 0);
+            s.branch = boltPixels(s.pix[m], s.pix[m + 1], s.pix[m] + rand(-8, 8), s.pix[m + 1] + rand(4, 8), 4, 2, false);
+            s.regen = t + 0.06;
+          }
+          const ox = cx, oy = cy + 2;
+          for (const arr of [s.pix, s.branch]) {
+            for (let i = 0; i < arr.length; i += 2) {
+              const x = ox + arr[i], y = oy + arr[i + 1];
+              if (chk(x, y, 0)) { px(ctx, x - 1, y, '#5ab8ff'); px(ctx, x + 1, y, '#5ab8ff'); }
+            }
+            for (let i = 0; i < arr.length; i += 2) px(ctx, ox + arr[i], oy + arr[i + 1], '#ffffff');
+          }
+        }
+      },
+      spawn(X) {
+        X.rate('star', 5, () => {
+          const p = Math.random() < 0.6 ? X.body() : X.edge();
+          X.emit(T_STAR, p[0] + rand(-2, 2), p[1] + rand(-2, 2), 0, rand(-6, -2), rand(0.45, 0.8), pick([2, 3]), pick(['#ffffff', '#c8f4ff', '#9fe6ff']));
+        });
+        X.rate('spark', 7, () => {
+          const f = X.feet();
+          X.emit(T_STREAK, f[0], f[1] - rand(0, 3), rand(-6, 6), rand(-22, -10), rand(0.2, 0.4), pick([2, 3]), pick(['#ffffff', '#bff4ff', '#7fdcff']));
+        });
+      }
+    }
+  ];
+  const auraById = (id) => AURAS.find((a) => a.id === id) || null;
+
+  /* =====================================================================
+   * 6. STAN KLATKI I RYSOWANIE
+   * ===================================================================== */
+  const R = {
+    t: 0, dt: 0.016, last: 0, active: false, disabled: false,
+    H: null, order: 0, aura: null, auraId: null, st: {}, acc: {},
+    prevRx: null, prevRy: null, movingT: 0, mapId: undefined,
+    topS: null, feetS: null,
+    errCount: 0, errWindow: 0, errLogged: 0
+  };
+  const F = { t: 0 };                                   // dane klatki dla shade/prep
+
+  function reportError(where, e) {
+    const now = performance.now();
+    if (now - R.errWindow > 5000) { R.errWindow = now; R.errCount = 0; }
+    R.errCount++;
+    if (R.errLogged < 5) { R.errLogged++; console.warn(LOG, where, e); }
+    if (R.errCount > 60 && !R.disabled) {
+      R.disabled = true;
+      Particles.clear();
+      console.warn(LOG, 'zbyt wiele błędów – efekty wyłączone do przeładowania strony.');
+      UI.status('Błąd – efekty wyłączone do przeładowania (szczegóły w konsoli F12).');
+    }
+  }
+
+  function resetScene() {
+    Particles.clear();
+    R.st = {}; R.acc = {};
+    R.topS = R.feetS = null;
+    Sil.reset();
+  }
+
+  /** Klatka sprite'a dokładnie tak, jak wybiera ją hero.drawIcon(). */
+  function heroFrame(h) {
+    const bgY = typeof h.getBgY === 'function' ? h.getBgY() : 0;
+    const sx = (h.frame || 0) * h.fw;
+    if (h.img || h.staticAnimation) return { img: h.img || h.sprite, sx, sy: bgY };
+    if (h.sprite && h.activeFrame !== undefined && h.frames && h.frames.length > 0) {
+      return { img: h.sprite, sx, sy: bgY + h.activeFrame * h.fh * 4 };
+    }
+    return null;
+  }
+
+  // Kontekst przekazywany aurom (jeden obiekt, bez alokacji co klatkę).
+  const tmp2 = [0, 0];
+  const X = {
+    t: 0, dt: 0, I: 1, H: null, F,
+    /** Losowy punkt krawędzi sylwetki (świat). */
+    edge() {
+      const e = Sil.edge, H = X.H, i = ((Math.random() * (e.length / 2)) | 0) * 2;
+      tmp2[0] = H.camX + H.x + e[i]; tmp2[1] = H.camY + H.y + e[i + 1];
+      return tmp2;
+    },
+    /** Losowy punkt na postaci (świat). */
+    body() {
+      const e = Sil.body, H = X.H, i = ((Math.random() * (e.length / 2)) | 0) * 2;
+      tmp2[0] = H.camX + H.x + e[i]; tmp2[1] = H.camY + H.y + e[i + 1];
+      return tmp2;
+    },
+    /** Losowy punkt przy stopach (świat). */
+    feet() {
+      const H = X.H;
+      tmp2[0] = H.camX + H.cx + rand(-H.rx * 0.8, H.rx * 0.8);
+      tmp2[1] = H.camY + H.feetY + rand(-1, 1);
+      return tmp2;
+    },
+    /** Losowy punkt na pierścieniu pod stopami (świat). */
+    ringPoint() {
+      const H = X.H, a = Math.random() * TAU;
+      tmp2[0] = H.camX + H.cx + Math.cos(a) * H.rx;
+      tmp2[1] = H.camY + H.feetY + Math.sin(a) * H.ry;
+      return tmp2;
+    },
+    emit: (type, x, y, vx, vy, life, size, color, layer, ay) => Particles.spawn(type, x, y, vx, vy, life, size, color, layer, ay),
+    rate(key, perSec, fn) {
+      let a = (R.acc[key] || 0) + perSec * X.dt;
+      if (a > 5) a = 5;
+      while (a >= 1) { a--; fn(); }
+      R.acc[key] = a;
+    }
+  };
+
+  /** Wołane raz na klatkę gry, zanim gra narysuje scenę. Zwraca true, gdy mamy co rysować. */
+  function tick() {
+    R.active = false;
+    if (R.disabled) return false;
+    const aura = auraById(S.aura);
+    if (!aura) { if (Particles.count()) Particles.clear(); return false; }
+
+    const E = W.Engine, h = E && E.hero;
+    if (!h || !h.imgLoaded || !(h.fw > 0) || !(h.fh > 0) || !E.map || !E.map.offset) return false;
+    if (typeof W.checkBattleWindowActive === 'function' && W.checkBattleWindowActive()) return false;
+    if (E.rajCharacterHide && typeof E.rajCharacterHide.checkHideObject === 'function' && E.rajCharacterHide.checkHideObject(h)) return false;
+    const fr = heroFrame(h);
+    if (!fr || !fr.img) return false;
+    const rx = +h.rx, ry = +h.ry;
+    if (!isFinite(rx) || !isFinite(ry)) return false;
+
+    const now = performance.now();
+    const dt = clamp(R.last ? (now - R.last) / 1000 : 0.016, 0, 0.1);
+    R.last = now; R.t += dt; R.dt = dt;
+
+    // Zmiana mapy / teleport / zmiana aury → czysta scena.
+    const mapId = E.map.d && E.map.d.id;
+    if (R.mapId !== undefined && mapId !== R.mapId) resetScene();
+    R.mapId = mapId;
+    if (R.prevRx !== null) {
+      const d = Math.abs(rx - R.prevRx) + Math.abs(ry - R.prevRy);
+      if (d > 3) resetScene();
+      else if (d > 0.002) R.movingT = 0.15;
+    }
+    R.prevRx = rx; R.prevRy = ry;
+    R.movingT = Math.max(0, R.movingT - dt);
+    if (R.auraId !== aura.id) { R.auraId = aura.id; R.st = {}; R.acc = {}; Particles.clear(); }
+
+    // Geometria – to samo, co liczy gra w hero.drawIcon().
+    const fw = h.fw, fh = h.fh;
+    const halffw = h.halffw != null ? h.halffw : fw / 2;
+    const worldLeft = rx * 32 + 16 - halffw + (h.ofsetX || 0) + (h.leftPosMod || 0);
+    const worldTop = ry * 32 - fh + 32;
+    let left, top;
+    if (typeof h.getCharacterLeft === 'function' && typeof h.getCharacterTop === 'function') {
+      left = h.getCharacterLeft(); top = h.getCharacterTop();
+    } else {
+      const sh = E.mapShift && typeof E.mapShift.getShift === 'function' ? E.mapShift.getShift() : [0, 0];
+      left = worldLeft - E.map.offset[0] - sh[0];
+      top = worldTop - E.map.offset[1] - sh[1];
+    }
+    if (!isFinite(left) || !isFinite(top)) return false;
+
+    Sil.update(fr.img, fr.sx, fr.sy, fw, fh);
+    const bb = Sil.bbox;
+    const k = Math.min(1, dt * 8);
+    R.topS = R.topS === null ? bb.minY : R.topS + (bb.minY - R.topS) * k;
+    R.feetS = R.feetS === null ? bb.maxY : R.feetS + (bb.maxY - R.feetS) * k;
+
+    const x = Math.round(left), y = Math.round(top);
+    const ringRx = clamp(Math.round((bb.maxX - bb.minX + 1) * 0.62) + 3, 12, 32);
+    R.H = {
+      x, y, fw, fh, camX: worldLeft - left, camY: worldTop - top,
+      cx: x + Math.round(fw / 2), headY: y + Math.round(R.topS), feetY: y + Math.round(R.feetS) + 1,
+      rx: ringRx, ry: Math.max(3, Math.round(ringRx / 3))
+    };
+    R.order = typeof h.getOrder === 'function' ? h.getOrder() : ry + 0.5;
+    R.aura = aura;
+
+    X.t = R.t; X.dt = dt; X.I = clamp(+S.intensity || 1, 0.2, 1); X.H = R.H;
+    F.t = R.t;
+    if (aura.prep) aura.prep(F, X);
+    if (S.particles && aura.spawn) aura.spawn(X, R.st);
+    if (aura.tick) aura.tick(X, R.st);
+    if (S.trail && R.movingT > 0) {
+      X.rate('trail', 16, () => {
+        const f = X.feet();
+        X.emit(T_SMOKE, f[0] + rand(-3, 3), f[1] - rand(1, 8), rand(-4, 4), rand(-6, -1), rand(0.8, 1.1), pick([3, 4]),
+          pick(['#2a1838', '#3d2158', '#4a2766']), UNDER_L);
+      });
+    }
+    Particles.update(dt);
+    R.active = true;
+    return true;
+  }
+
+  function drawOutline(ctx, aura, H) {
+    if (!Sil.ready) return;
+    const P = Sil.P;
+    if (Sil.readable) {
+      ctx.drawImage(Sil.render(aura.shade, F), H.x - P, H.y - P);
+    } else {
+      ctx.drawImage(Sil.tinted(Sil.thick, aura.fallback[1]), H.x - P, H.y - P);
+      ctx.drawImage(Sil.tinted(Sil.thin, aura.fallback[0]), H.x - P, H.y - P);
+    }
+  }
+
+  // Pierścień na ziemi: rysowany do małego bufora najwyżej 30×/s, potem jeden drawImage co klatkę.
+  const ground = { cv: document.createElement('canvas'), t: -1, aura: null, rx: 0, ry: 0 };
+  ground.ctx = ground.cv.getContext('2d');
+  function drawGround(ctx, aura, H) {
+    const mx = H.rx + 10, my = H.ry + 6, w = mx * 2 + 1, h = my * 2 + 1;
+    const g = ground;
+    if (g.aura !== aura || g.rx !== H.rx || g.ry !== H.ry || R.t - g.t >= 1 / 30 || R.t < g.t) {
+      if (g.cv.width !== w || g.cv.height !== h) { g.cv.width = w; g.cv.height = h; } else { g.ctx.setTransform(1, 0, 0, 1, 0, 0); g.ctx.clearRect(0, 0, w, h); }
+      g.ctx.setTransform(1, 0, 0, 1, mx - H.cx, my - H.feetY);   // aura rysuje we współrzędnych ekranu
+      aura.ground(g.ctx, X, R.st);
+      g.aura = aura; g.rx = H.rx; g.ry = H.ry; g.t = R.t;
+    }
+    ctx.drawImage(g.cv, H.cx - mx, H.feetY - my);
+  }
+
+  function beginPixels(ctx) {
+    lastFill = null;
+    ctx.imageSmoothingEnabled = false;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = X.I;
+  }
+
+  // Obiekty wstawiane do renderera gry (interfejs jak obiekty gry: getOrder + draw(ctx)).
+  const UNDER = {
+    rx: 0, ry: 0,
+    getAlwaysDraw: () => true,
+    getOrder: () => R.order - 0.001,
+    draw(ctx) {
+      if (!R.active || !R.H) return;
+      ctx.save();
+      try {
+        beginPixels(ctx);
+        Particles.draw(ctx, UNDER_L, R.H.camX, R.H.camY, X.I);
+        ctx.globalAlpha = X.I;
+        if (S.ring && R.aura.ground) drawGround(ctx, R.aura, R.H);
+        drawOutline(ctx, R.aura, R.H);
+        if (R.aura.under) R.aura.under(ctx, X, R.st);
+      } catch (e) { reportError('rysowanie (pod postacią)', e); } finally { ctx.restore(); lastFill = null; }
+    }
+  };
+  const OVER = {
+    rx: 0, ry: 0,
+    getAlwaysDraw: () => true,
+    getOrder: () => R.order + 0.001,
+    draw(ctx) {
+      if (!R.active || !R.H) return;
+      ctx.save();
+      try {
+        beginPixels(ctx);
+        if (R.aura.over) R.aura.over(ctx, X, R.st);
+        Particles.draw(ctx, OVER_L, R.H.camX, R.H.camY, X.I);
+      } catch (e) { reportError('rysowanie (nad postacią)', e); } finally { ctx.restore(); lastFill = null; }
+    }
+  };
+
+  function frameTick() {
+    try {
+      if (!tick()) return false;
+      UNDER.rx = OVER.rx = R.prevRx; UNDER.ry = OVER.ry = R.prevRy;
+      return true;
+    } catch (e) { reportError('klatka', e); R.active = false; return false; }
+  }
+
+  /* =====================================================================
+   * 7. PODPIĘCIE POD GRĘ
+   * ===================================================================== */
+  let hookMode = null;
+
+  function onAddToRenderer() {
+    if (!frameTick()) return;
+    try { W.Engine.renderer.add(UNDER, OVER); } catch (e) { reportError('renderer.add', e); }
+  }
+
+  let hookTimer = 0;
+  function installApi() {
+    const E = W.Engine, API = W.API;
+    const ev = E && E.apiData && E.apiData.CALL_DRAW_ADD_TO_RENDERER;
+    if (!ev || !API || typeof API.addCallbackToEvent !== 'function') return false;
+    API.addCallbackToEvent(ev, onAddToRenderer);
+    return true;
+  }
+
+  /** Pełne odłączenie (konsola: __mgaAury.destroy()). */
+  function uninstall() {
+    R.disabled = true;
+    Particles.clear();
+    try {
+      const ev = W.Engine && W.Engine.apiData && W.Engine.apiData.CALL_DRAW_ADD_TO_RENDERER;
+      if (hookMode === 'api' && ev && W.API && W.API.removeCallbackFromEvent) W.API.removeCallbackFromEvent(ev, onAddToRenderer);
+    } catch (e) { /* ignore */ }
+    clearInterval(hookTimer);
+    try {
+      const h = W.Engine && W.Engine.hero;
+      if (h && h.getDrawableList && h.getDrawableList.__mga) h.getDrawableList = h.getDrawableList.__orig;
+    } catch (e) { /* ignore */ }
+  }
+
+  // Zapas: gdyby zdarzenie API zniknęło – dokładamy obiekty do listy, którą gra i tak dodaje do renderera.
+  function ensureHeroHook() {
+    try {
+      const h = W.Engine && W.Engine.hero;
+      if (!h || typeof h.getDrawableList !== 'function' || h.getDrawableList.__mga) return;
+      const orig = h.getDrawableList;
+      const wrapped = function () {
+        const list = orig.apply(this, arguments);
+        if (Array.isArray(list) && frameTick()) list.push(UNDER, OVER);
+        return list;
+      };
+      wrapped.__mga = true;
+      wrapped.__orig = orig;
+      h.getDrawableList = wrapped;
+    } catch (e) { reportError('hook', e); }
+  }
+
+  function install() {
+    try {
+      if (installApi()) { hookMode = 'api'; return; }
+    } catch (e) { console.warn(LOG, 'API.addCallbackToEvent nie zadziałało, używam zapasowego podpięcia.', e); }
+    hookMode = 'hook';
+    ensureHeroHook();
+    hookTimer = setInterval(ensureHeroHook, 1000);
+  }
+
+  /* =====================================================================
+   * 8. UI: panel + skrót klawiszowy
+   * ===================================================================== */
+  const UI = (() => {
+    let root = null, sel, rng, rngVal, statusEl, minBtn;
+    const chks = {};
+
+    const CSS = `
+#mga-panel{position:fixed;z-index:2147483000;width:226px;font:12px/1.35 Arial,Helvetica,sans-serif;color:#e4dbe9;
+  background:rgba(14,10,20,.93);border:1px solid #4d3a63;border-radius:4px;box-shadow:0 0 0 1px #000,0 4px 18px rgba(0,0,0,.6),0 0 10px rgba(150,80,220,.18);user-select:none}
+#mga-panel.mga-hidden{display:none}
+#mga-panel .mga-head{display:flex;align-items:center;gap:4px;padding:4px 6px;cursor:move;border-bottom:1px solid #2e2340;
+  background:linear-gradient(180deg,#261a36,#160f20);border-radius:4px 4px 0 0}
+#mga-panel .mga-title{flex:1;font-weight:bold;letter-spacing:.04em;color:#e9c8ff;text-shadow:0 0 6px rgba(200,110,255,.5)}
+#mga-panel .mga-btn{width:18px;height:18px;padding:0;border:1px solid #4d3a63;border-radius:3px;background:#1c1428;color:#d9c6ea;cursor:pointer;font:bold 12px/16px Arial}
+#mga-panel .mga-btn:hover{border-color:#a070d8;color:#fff}
+#mga-panel .mga-body{padding:6px 8px 7px;display:flex;flex-direction:column;gap:5px}
+#mga-panel.mga-min .mga-body{display:none}
+#mga-panel .mga-row{display:flex;align-items:center;gap:6px}
+#mga-panel .mga-row>span:first-child{width:76px;flex:none;color:#bfaed0}
+#mga-panel select{flex:1;min-width:0;background:#0d0913;color:#eee;border:1px solid #4d3a63;border-radius:3px;padding:2px;font:12px Arial}
+#mga-panel input[type=range]{flex:1;min-width:0;accent-color:#b45cff}
+#mga-panel .mga-val{width:30px;text-align:right;color:#bfaed0}
+#mga-panel .mga-chk{display:flex;align-items:center;gap:6px;cursor:pointer}
+#mga-panel input[type=checkbox]{accent-color:#b45cff;margin:0}
+#mga-panel .mga-hint{margin-top:2px;font-size:10.5px;color:#8a7a9c}
+#mga-panel .mga-status{font-size:10.5px;color:#ff9a9a}
+#mga-panel .mga-status:empty{display:none}`;
+
+    function clampPos() {
+      if (!root) return;
+      const w = root.offsetWidth || 226, h = root.offsetHeight || 30;
+      const x = clamp(S.panelX == null ? 12 : S.panelX, 0, Math.max(0, W.innerWidth - w));
+      const y = clamp(S.panelY == null ? 140 : S.panelY, 0, Math.max(0, W.innerHeight - h));
+      root.style.left = x + 'px';
+      root.style.top = y + 'px';
+    }
+
+    function sync() {
+      if (!root) return;
+      sel.value = auraById(S.aura) ? S.aura : 'off';
+      rng.value = String(Math.round(clamp(+S.intensity || 1, 0.2, 1) * 100));
+      rngVal.textContent = rng.value + '%';
+      for (const k in chks) chks[k].checked = !!S[k];
+      root.classList.toggle('mga-min', !S.panelOpen);
+      root.classList.toggle('mga-hidden', !!S.panelHidden);
+      minBtn.textContent = S.panelOpen ? '–' : '+';
+    }
+
+    function build() {
+      if (root || !document.body) return;
+      const style = document.createElement('style');
+      style.id = 'mga-style';
+      style.textContent = CSS;
+      document.head.appendChild(style);
+
+      root = document.createElement('div');
+      root.id = 'mga-panel';
+      root.innerHTML =
+        '<div class="mga-head"><span class="mga-title">✦ Aury</span>' +
+        '<button type="button" class="mga-btn" data-act="min" title="Zwiń / rozwiń">–</button>' +
+        '<button type="button" class="mga-btn" data-act="hide" title="Ukryj panel (Alt+Shift+A przywraca)">×</button></div>' +
+        '<div class="mga-body">' +
+        '<label class="mga-row"><span>Aura</span><select class="mga-sel"></select></label>' +
+        '<label class="mga-row"><span>Intensywność</span><input type="range" min="20" max="100" step="5" class="mga-rng"><span class="mga-val"></span></label>' +
+        '<label class="mga-chk"><input type="checkbox" data-k="particles"> Cząsteczki</label>' +
+        '<label class="mga-chk"><input type="checkbox" data-k="ring"> Pierścień na ziemi</label>' +
+        '<label class="mga-chk"><input type="checkbox" data-k="trail"> Ślad cienia przy ruchu</label>' +
+        '<div class="mga-hint">Alt+A – następna aura · Alt+Shift+A – panel</div>' +
+        '<div class="mga-status"></div></div>';
+
+      sel = root.querySelector('.mga-sel');
+      rng = root.querySelector('.mga-rng');
+      rngVal = root.querySelector('.mga-val');
+      statusEl = root.querySelector('.mga-status');
+      minBtn = root.querySelector('[data-act="min"]');
+      root.querySelectorAll('input[type=checkbox]').forEach((c) => { chks[c.dataset.k] = c; });
+
+      const off = document.createElement('option');
+      off.value = 'off'; off.textContent = 'wyłączone';
+      sel.appendChild(off);
+      AURAS.forEach((a) => {
+        const o = document.createElement('option');
+        o.value = a.id; o.textContent = a.name;
+        sel.appendChild(o);
+      });
+
+      sel.addEventListener('change', () => { S.aura = sel.value; saveSettings(); });
+      rng.addEventListener('input', () => { S.intensity = (+rng.value) / 100; rngVal.textContent = rng.value + '%'; saveSettings(); });
+      for (const k in chks) chks[k].addEventListener('change', () => { S[k] = chks[k].checked; saveSettings(); });
+      minBtn.addEventListener('click', () => { S.panelOpen = !S.panelOpen; saveSettings(); sync(); clampPos(); });
+      root.querySelector('[data-act="hide"]').addEventListener('click', () => { S.panelHidden = true; saveSettings(); sync(); });
+
+      // Zdarzenia z panelu nie trafiają do gry (klawisze w select, kółko myszy = zoom mapy itp.).
+      ['keydown', 'keyup', 'keypress', 'mousedown', 'mouseup', 'click', 'dblclick', 'wheel', 'contextmenu', 'touchstart']
+        .forEach((t) => root.addEventListener(t, (e) => e.stopPropagation()));
+
+      // Przeciąganie za nagłówek.
+      const head = root.querySelector('.mga-head');
+      let drag = null;
+      head.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.target.closest('button')) return;
+        const r = root.getBoundingClientRect();
+        drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+        try { head.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+        e.preventDefault();
+      });
+      head.addEventListener('pointermove', (e) => {
+        if (!drag) return;
+        S.panelX = e.clientX - drag.dx;
+        S.panelY = e.clientY - drag.dy;
+        clampPos();
+      });
+      const end = () => { if (drag) { drag = null; saveSettings(); } };
+      head.addEventListener('pointerup', end);
+      head.addEventListener('pointercancel', end);
+      W.addEventListener('resize', clampPos);
+
+      document.body.appendChild(root);
+      sync();
+      clampPos();
+    }
+
+    function status(msg) { if (statusEl) statusEl.textContent = msg || ''; }
+
+    return { build, sync, status, clampPos };
+  })();
+
+  function isTyping(el) {
+    if (!el) return false;
+    if (el.isContentEditable) return true;
+    const tag = el.tagName;
+    if (tag === 'TEXTAREA') return true;
+    if (tag === 'INPUT') return !/^(checkbox|radio|range|button|submit|reset|color)$/i.test(el.type || '');
+    return false;
+  }
+
+  function cycleAura() {
+    const ids = ['off'].concat(AURAS.map((a) => a.id));
+    const i = ids.indexOf(auraById(S.aura) ? S.aura : 'off');
+    S.aura = ids[(i + 1) % ids.length];
+    saveSettings();
+    UI.sync();
+  }
+
+  let keyHandler = null;
+  function bindKeys() {
+    W.addEventListener('keydown', keyHandler = (e) => {
+      // Alt+A (bez Ctrl: AltGr+A = „ą” w polskim układzie). Nie działa, gdy fokus jest w polu tekstowym (czat).
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.code !== 'KeyA' || e.repeat) return;
+      if (isTyping(e.target) || isTyping(document.activeElement)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.shiftKey) {
+        S.panelHidden = !S.panelHidden;
+        saveSettings();
+        UI.sync();
+        UI.clampPos();
+      } else {
+        cycleAura();
+      }
+    }, true);
+  }
+
+  /* =====================================================================
+   * 9. START
+   * ===================================================================== */
+  W.__mgaAury = {
+    version: VERSION, settings: S, state: R, auras: AURAS, mode: () => hookMode,
+    set(k, v) { S[k] = v; saveSettings(); UI.sync(); },
+    destroy() {
+      uninstall();
+      clearInterval(boot);
+      if (keyHandler) W.removeEventListener('keydown', keyHandler, true);
+      ['mga-panel', 'mga-style'].forEach((id) => { const el = document.getElementById(id); if (el) el.remove(); });
+      delete W.__mgaAury;
+    }
+  };
+
+  const started = Date.now();
+  let installed = false;
+  const boot = setInterval(() => {
+    try {
+      const E = W.Engine;
+      if (!installed) {
+        if (!E || !E.renderer || typeof E.renderer.add !== 'function') {
+          if (Date.now() - started > 90000) clearInterval(boot);   // to nie jest strona świata gry (NI)
+          return;
+        }
+        install();
+        bindKeys();
+        installed = true;
+      }
+      // Panel dopiero, gdy bohater jest w grze (nie na ekranie logowania).
+      const h = E && E.hero;
+      if (h && h.imgLoaded && h.fw > 0) {
+        UI.build();
+        clearInterval(boot);
+      } else if (Date.now() - started > 10 * 60000) {
+        clearInterval(boot);
+      }
+    } catch (e) {
+      console.warn(LOG, 'start', e);
+      clearInterval(boot);
+    }
+  }, 500);
+})();

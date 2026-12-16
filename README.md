@@ -36,3 +36,8 @@ Motyw nowego interfejsu (NI) z hartowanej stali: żelazo z żarzącymi się pęk
 Minimalistyczny czarny motyw nowego interfejsu (NI) z kreskówkowymi kotami i fioletem tylko jako akcentem.
 
 [Zainstaluj](https://github.com/Harkryn/Dodatki/raw/main/margonem-nocny-kot/margonem-nocny-kot.user.js)
+
+### Margonem — Aury postaci
+Pixel-artowe aury wokół Twojej postaci (Arkana, Tęcza, Ogień, Burza z piorunami) i ślad cienia przy chodzeniu. Tylko wygląd, widoczne tylko u Ciebie. Panel w grze, Alt+A przełącza aurę.
+
+[Zainstaluj](https://github.com/Harkryn/Dodatki/raw/main/margonem-aury/margonem-aury.user.js)
