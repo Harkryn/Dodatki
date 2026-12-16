@@ -38,6 +38,12 @@ Minimalistyczny czarny motyw nowego interfejsu (NI) z kreskówkowymi kotami i fi
 [Zainstaluj](https://github.com/Harkryn/Dodatki/raw/main/margonem-nocny-kot/margonem-nocny-kot.user.js)
 
 ### Margonem — Aury postaci
-Pixel-artowe aury wokół Twojej postaci i ślad cienia przy chodzeniu. Do wyboru: Arkana, Tęcza, cztery ognie (Płomienie, Piekielny, Niebieski płomień, Złoty żar) i cztery lody (Burza z piorunami, Mróz i śnieg, Wyładowania, Lodowe odłamki). Tylko wygląd, widoczne tylko u Ciebie. Panel w grze, Alt+A przełącza aurę.
+Pixel-artowe aury wokół Twojej postaci i ślad cienia przy chodzeniu, 17 do wyboru w czterech grupach:
+- **Magia:** Arkana (wznoszące się pierścienie), Tęcza (kolory płynące po spektrum),
+- **Ogień:** płomienie nad głową, piekielny (czerwień i czarny dym), niebieski, złoty żar,
+- **Lód i błyskawice:** burza (chmura i pioruny), mróz (śnieg i kryształy), elektryczność (fioletowe wyładowania), lodowe odłamki (krążące kryształy),
+- **Żywioły:** woda (bąbelki i kręgi), ziemia (krążące kamienie i pęknięcia), wiatr (wirujące podmuchy), natura (liście i kwiaty), trucizna (kwaśna zieleń i fioletowe opary), mrok (czarno-fioletowy dym), światło (aureola i promienie).
+
+Tylko wygląd, widoczne tylko u Ciebie. Panel w grze, Alt+A przełącza aurę.
 
 [Zainstaluj](https://github.com/Harkryn/Dodatki/raw/main/margonem-aury/margonem-aury.user.js)

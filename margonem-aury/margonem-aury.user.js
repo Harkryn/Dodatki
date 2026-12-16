@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Margonem – Aury postaci
 // @namespace    https://github.com/Harkryn/Dodatki
-// @version      2.2.0
+// @version      2.3.0
 // @description  Kosmetyczne aury pixel-art wokół Twojej postaci w nowym interfejsie (NI): warstwowy obrys dopasowany do sprite'a z ditheringiem, pierścień pod stopami, iskierki, ogień, burza z piorunami, tęcza i ślad cienia. Tylko po stronie klienta – nic nie wysyła i niczego nie zmienia w logice gry.
 // @author       Harkryn
 // @match        https://*.margonem.pl/*
@@ -35,7 +35,7 @@
 
   const W = window;
   if (W.__mgaAury) return;                    // druga kopia skryptu – nic nie rób
-  const VERSION = '2.2.0';
+  const VERSION = '2.3.0';
   const LOG = '[Aury]';
   const STORE_KEY = 'mga-settings-v1';
   const TAU = Math.PI * 2;
@@ -383,7 +383,8 @@
   /* =====================================================================
    * 4. CZĄSTECZKI (pula obiektów, limit 80, współrzędne świata w pikselach mapy, rysowane pikselami)
    * ===================================================================== */
-  const T_STAR = 1, T_XSTAR = 2, T_PIX = 3, T_TRI = 4, T_ORING = 5, T_STREAK = 6, T_SMOKE = 7, T_EMBER = 8, T_STAR8 = 9, T_PUFF = 10, T_FLAKE = 11;
+  const T_STAR = 1, T_XSTAR = 2, T_PIX = 3, T_TRI = 4, T_ORING = 5, T_STREAK = 6, T_SMOKE = 7, T_EMBER = 8, T_STAR8 = 9, T_PUFF = 10, T_FLAKE = 11,
+    T_BUBBLE = 12, T_LEAF = 13, T_DASH = 14;
   const UNDER_L = 0, OVER_L = 1;
   // Drobiny żaru gasnące z wiekiem – paleta wybierana kluczem w p.color.
   const EMBER_PALETTES = {
@@ -399,7 +400,7 @@
     for (let i = 0; i < MAX; i++) pool.push({ alive: false, type: 0, layer: 1, x: 0, y: 0, vx: 0, vy: 0, ay: 0, life: 0, max: 1, size: 1, color: '#fff', seed: 0 });
     let alive = 0, cursor = 0;
 
-    function spawn(type, x, y, vx, vy, life, size, color, layer, ay) {
+    function spawn(type, x, y, vx, vy, life, size, color, layer, ay, c2) {
       if (alive >= MAX) return null;
       for (let i = 0; i < MAX; i++) {
         const p = pool[(cursor + i) % MAX];
@@ -407,7 +408,7 @@
         cursor = (cursor + i + 1) % MAX;
         p.alive = true; p.type = type; p.x = x; p.y = y; p.vx = vx; p.vy = vy;
         p.life = 0; p.max = life; p.size = size; p.color = color || '#fff';
-        p.layer = layer === undefined ? OVER_L : layer; p.ay = ay || 0; p.seed = Math.random();
+        p.layer = layer === undefined ? OVER_L : layer; p.ay = ay || 0; p.seed = Math.random(); p.c2 = c2 || null;
         alive++;
         return p;
       }
@@ -503,7 +504,37 @@
                 px(ctx, x + dx, y + dy, p.color);
               }
             }
-            if (p.seed < 0.35 && k < 0.5) px(ctx, x, y, '#ff5a1a');
+            if (p.c2 && p.seed < 0.35 && k < 0.5) px(ctx, x, y, p.c2);
+            break;
+          }
+          case T_BUBBLE: {                       // bąbelek: pusty okrąg z odblaskiem, chwieje się, na końcu pęka
+            const bx = x + Math.round(Math.sin(p.life * 5 + p.seed * 6) * 1.2);
+            fs(ctx, p.color);
+            if (k > 0.88) {                      // pęknięcie: cztery kropki na skos
+              const s = p.size + 1;
+              ctx.fillRect(bx - s, y - s, 1, 1); ctx.fillRect(bx + s, y - s, 1, 1); ctx.fillRect(bx - s, y + s, 1, 1); ctx.fillRect(bx + s, y + s, 1, 1);
+            } else if (p.size < 2) {
+              ctx.fillRect(bx - 1, y, 1, 1); ctx.fillRect(bx + 1, y, 1, 1); ctx.fillRect(bx, y - 1, 1, 1); ctx.fillRect(bx, y + 1, 1, 1);
+            } else {
+              ctx.fillRect(bx - 1, y - 2, 3, 1); ctx.fillRect(bx - 1, y + 2, 3, 1); ctx.fillRect(bx - 2, y - 1, 1, 3); ctx.fillRect(bx + 2, y - 1, 1, 3);
+              px(ctx, bx - 1, y - 1, '#ffffff');
+            }
+            break;
+          }
+          case T_LEAF: {                         // liść / piórko: kołysze się i przewraca
+            const lx = x + Math.round(Math.sin(p.life * 2.5 + p.seed * 6) * 3);
+            const flip = ((p.life * 5 + p.seed * 4) | 0) & 1;
+            fs(ctx, p.color);
+            if (flip) { ctx.fillRect(lx - 1, y, 2, 1); ctx.fillRect(lx, y - 1, 2, 1); }
+            else { ctx.fillRect(lx, y, 2, 1); ctx.fillRect(lx - 1, y - 1, 2, 1); }
+            if (p.c2) px(ctx, flip ? lx - 1 : lx + 1, y + (flip ? 0 : 0), p.c2);
+            break;
+          }
+          case T_DASH: {                         // smuga wiatru: pozioma kreska z ditherowanym ogonem
+            const dir = p.vx >= 0 ? -1 : 1;
+            fs(ctx, p.color);
+            ctx.fillRect(x, y, 1, 1);
+            for (let a = 1; a < p.size; a++) if (a < p.size / 2 || ((x + a + y) & 1)) ctx.fillRect(x + dir * a, y, 1, 1);
             break;
           }
           case T_SMOKE: {                        // ditherowany kłąb cienia
@@ -617,7 +648,7 @@
     const haze = [rgba(o.haze[0], 225), rgba(o.haze[1], 190), rgba(o.haze[2], 150)];
     const tg = Object.assign({ big: 4, small: 3, h: [13, 19], w: [2.4, 3.6] }, o.tongues || {});
     return {
-      id: o.id, name: o.name, fallback: [o.core, o.band[2]],
+      id: o.id, name: o.name, group: 'Ogień', fallback: [o.core, o.band[2]],
       prep(F) {
         const Wd = Sil.W, Hd = Sil.H;
         if (!F.colN || F.colN.length !== Wd) F.colN = new Float32Array(Wd);
@@ -700,7 +731,7 @@
         if (o.smoke) {
           X.rate('smoke', 7, () => {                          // ciemny dym unoszący się znad głowy
             const top = Sil.topEdge, H = X.H, i = ((Math.random() * top.length / 2) | 0) * 2;
-            X.emit(T_PUFF, H.camX + H.x + top[i] + rand(-2, 2), H.camY + H.y + top[i + 1] - rand(4, 10), rand(-4, 4), rand(-18, -10), rand(0.8, 1.2), pick([2, 3]), pick(o.smoke), UNDER_L);
+            X.emit(T_PUFF, H.camX + H.x + top[i] + rand(-2, 2), H.camY + H.y + top[i + 1] - rand(4, 10), rand(-4, 4), rand(-18, -10), rand(0.8, 1.2), pick([2, 3]), pick(o.smoke), UNDER_L, 0, '#ff5a1a');
           });
         }
         if (o.stars) {
@@ -719,7 +750,7 @@
     const P_ = { core: rgba(p[0]), ice: rgba(p[1]), cyan: rgba(p[2]), c1: rgba(p[3], 240), c2: rgba(p[4], 225), c3: rgba(p[5], 185), white: rgba('#ffffff') };
     const halo = o.halo || 6;
     return {
-      id: o.id, name: o.name, fallback: [p[0], p[3]],
+      id: o.id, name: o.name, group: 'Lód i błyskawice', fallback: [p[0], p[3]],
       prep(F) {
         F.halo = halo + 0.7 * Math.sin(F.t * TAU / 1.3);
         F.ph = o.calm ? 0 : ((F.t * 7) | 0) & 1;               // elektryczne migotanie ditheringu (mróz: spokojny)
@@ -941,14 +972,14 @@
 
   const FIRE_VARIANTS = [
     makeFire({
-      id: 'fire', name: 'Ogień: Płomienie',
+      id: 'fire', name: 'Ogień: płomienie nad głową',
       core: '#fffbe0', band: ['#ffe45a', '#ffbe32', '#ff8a1e', '#e8501a'], haze: ['#b03418', '#8a2614', '#6a1c10'],
       ramp: ['#d8400f', '#ff7418', '#ffae2a', '#ffe45a', '#fffbe0'], embers: 'fire',
       sparks: ['#fff4c0', '#ffe080', '#ffffff'],
       ring: { fill: ['#ffb02a', '#ff7a1a', '#c03412'], line: '#ffd860', line2: '#fff2b0', pulse: '#ffc850' }
     }),
     makeFire({
-      id: 'hellfire', name: 'Ogień: Piekielny',
+      id: 'hellfire', name: 'Piekielny ogień: czerwień i czarny dym',
       core: '#ffd8a8', band: ['#ff7a30', '#e8381a', '#b01810', '#6a0a0a'], haze: ['#5a0a0a', '#3a0606', '#220404'], hazeDense: 0.7,
       ramp: ['#4a0606', '#9a1410', '#e0301a', '#ff7a2a', '#ffd8a8'], embers: 'hell', thick: 3.4,
       tongues: { big: 4, small: 3, h: [14, 21], w: [2.4, 3.6] },
@@ -956,14 +987,14 @@
       ring: { fill: ['#e0301a', '#8a1410', '#2a0606'], line: '#ff6a2a', line2: '#ffc890', pulse: '#c02810' }
     }),
     makeFire({
-      id: 'bluefire', name: 'Ogień: Niebieski płomień',
+      id: 'bluefire', name: 'Niebieski ogień: chłodne płomienie',
       core: '#ffffff', band: ['#c8f4ff', '#7fd8ff', '#3a9cff', '#2a5ae0'], haze: ['#2440b0', '#1a3090', '#122266'],
       ramp: ['#1e3aa0', '#2f7cf0', '#5cc8ff', '#bff0ff', '#ffffff'], embers: 'blue',
       sparks: ['#ffffff', '#bff0ff', '#7fd8ff'],
       ring: { fill: ['#7fd8ff', '#3a9cff', '#1e3aa0'], line: '#c8f4ff', line2: '#ffffff', pulse: '#5cc8ff' }
     }),
     makeFire({
-      id: 'goldfire', name: 'Ogień: Złoty żar',
+      id: 'goldfire', name: 'Złoty żar: iskry i złote gwiazdki',
       core: '#ffffff', band: ['#fff4b0', '#ffe070', '#ffc840', '#e8a020'], haze: ['#c08a20', '#8a6018', '#5a4010'], hazeDense: 0.4, thick: 2.6,
       ramp: ['#c87a10', '#ffb020', '#ffd860', '#fff2b0', '#ffffff'], embers: 'gold',
       tongues: { big: 3, small: 2, h: [9, 13], w: [2, 3] }, emberRate: 14, sparkRate: 9,
@@ -975,28 +1006,306 @@
   const ICE_SHARDS = ['#4aa0e0', '#a8ecff', '#ffffff', '#c8f4ff'];
   const ICE_VARIANTS = [
     makeIce({
-      id: 'storm', name: 'Lód: Burza z piorunami',
+      id: 'storm', name: 'Burza: chmura i pioruny',
       pal: ['#ffffff', '#dcfbff', '#9eeaff', '#6fd0ff', '#48b0f0', '#4aa8e8'], glow: '#6cc8ff', outer: '#2f6fe0',
       lightning: true, shards: { n: 7, h: [5, 10] }, shardColors: ICE_SHARDS, arcs: true, crawl: 2, frost: 0.32,
       stars: ['#c8f4ff', '#9fe6ff'], ring: { line: '#f0fcff', frost: '#a8e4f8' }
     }),
     makeIce({
-      id: 'frost', name: 'Lód: Mróz i śnieg',
+      id: 'frost', name: 'Mróz: śnieg i kryształy lodu',
       pal: ['#ffffff', '#eefcff', '#c4f0ff', '#8ad4f4', '#6cb8e8', '#9cd4f0'], glow: '#bfeeff', calm: true, crackle: 0.02, mist: 0.6, halo: 7,
       shards: { n: 9, h: [7, 13] }, shardColors: ['#3c86c8', '#c8f4ff', '#ffffff', '#e8fbff'], frost: 0.45, snow: 18,
       stars: ['#ffffff', '#dcf6ff'], starRate: 3, ring: { line: '#ffffff', frost: '#c8eefc' }
     }),
     makeIce({
-      id: 'volt', name: 'Lód: Wyładowania',
+      id: 'volt', name: 'Elektryczność: fioletowe wyładowania',
       pal: ['#ffffff', '#ece0ff', '#b896ff', '#8a64ff', '#5a7cff', '#5a4ae8'], glow: '#a080ff', outer: '#4a30c0', crackle: 0.05,
       arcs: true, crawl: 4, zaps: true,
       stars: ['#e0d0ff', '#a8c0ff'], ring: { line: '#e8deff' }
     }),
     makeIce({
-      id: 'iceshards', name: 'Lód: Lodowe odłamki',
+      id: 'iceshards', name: 'Lodowe odłamki: krążące kryształy',
       pal: ['#ffffff', '#dcfbff', '#9eeaff', '#6fd0ff', '#48b0f0', '#4aa8e8'], glow: '#6cc8ff', calm: true, crackle: 0.01,
       orbit: { speed: 1.8 }, frost: 0.3, shards: { n: 5, h: [4, 7] }, shardColors: ICE_SHARDS, snow: 4,
       stars: ['#c8f4ff', '#ffffff'], ring: { line: '#f0fcff', frost: '#a8e4f8' }
+    })
+  ];
+
+  /* ---------- Fabryka pozostałych żywiołów ----------
+   * pal: 6 kolorów obrysu (rdzeń → poświata), wave: falujący zasięg poświaty, orbit: krążące obiekty (wzór pikselowy),
+   * swirl: wirujące podmuchy, ripples: kręgi na ziemi, cracks: pęknięcia ziemi, halo: aureola, rays: promienie z góry,
+   * emit: lista emiterów cząsteczek { type, rate, from, vx, vy, life, size, colors, layer, c2 }. */
+  function drawPattern(ctx, pat, x, y, cols) {
+    const ox = x - (pat[0].length >> 1), oy = y - (pat.length >> 1);
+    for (let r = 0; r < pat.length; r++) {
+      const row = pat[r];
+      for (let i = 0; i < row.length; i++) if (row[i] !== '.') px(ctx, ox + i, oy + r, cols[row[i]]);
+    }
+  }
+  const PAT = {
+    rock: ['.ooo..', 'oaaabo', 'oaabbo', 'obbbco', '.occo.'],
+    rockS: ['.ooo.', 'oaabo', 'obbco', '.oo..'],
+    leaf: ['....aa', '...aab', '..aab.', '.aab..', 'aab...', 'c.....'],
+    leafS: ['...aa', '..aab', '.aab.', 'c....']
+  };
+
+  function emitFrom(X, from) {
+    const H = X.H;
+    switch (from) {
+      case 'body': return X.body();
+      case 'feet': return X.feet();
+      case 'ring': return X.ringPoint();
+      case 'top': {
+        const t = Sil.topEdge && Sil.topEdge.length ? Sil.topEdge : Sil.edge, i = ((Math.random() * t.length / 2) | 0) * 2;
+        tmp2[0] = H.camX + H.x + t[i]; tmp2[1] = H.camY + H.y + t[i + 1]; return tmp2;
+      }
+      case 'above': tmp2[0] = H.camX + H.cx + rand(-16, 16); tmp2[1] = H.camY + H.headY - rand(4, 18); return tmp2;
+      case 'around': {
+        const s = Math.random() < 0.5 ? -1 : 1;
+        tmp2[0] = H.camX + H.cx + s * rand(14, 26); tmp2[1] = H.camY + rand(H.headY - 6, H.feetY); return tmp2;
+      }
+      default: return X.edge();
+    }
+  }
+
+  function makeElement(o) {
+    const p = o.pal;
+    const C = { core: rgba(p[0]), l1: rgba(p[1]), l2: rgba(p[2]), c1: rgba(p[3], 240), c2: rgba(p[4], 225), c3: rgba(p[5], 185), crack: rgba(o.crackle && o.crackle.color || '#ffffff') };
+    const halo = o.halo || 6;
+    let cracks = null;
+    return {
+      id: o.id, name: o.name, group: o.group, fallback: [p[0], p[3]],
+      prep(F) {
+        F.halo = halo + 0.7 * Math.sin(F.t * TAU / 1.5);
+        F.ph = o.flicker ? ((F.t * 6) | 0) & 1 : 0;
+        F.seed = (F.t * 12) | 0;
+      },
+      shade(d, x, y, F) {
+        let hl = F.halo;
+        if (o.wave) hl += o.wave * Math.sin(y * 0.45 + x * (o.waveX || 0) - F.t * 5);
+        if (d <= 1.01) return C.core;
+        if (o.crackle && d > 1.5 && d <= hl && hash2(x * 31 + F.seed, y * 17) < o.crackle.p) return C.crack;
+        if (d <= 2.01) return C.l1;
+        if (d <= 3.01) return C.l2;
+        if (d <= 4.3) return chk(x, y, F.ph) ? C.c1 : C.c2;
+        if (d <= hl) return chk(x, y, F.ph) && hash2(x, y) < (o.mist || 0.65) ? C.c3 : null;
+        return null;
+      },
+      ground(ctx, X) {
+        const H = X.H, e = ellipse(H.rx, H.ry), t = X.t, r = o.ring;
+        if (r.fill) {
+          for (let i = 0; i < e.fn; i++) {
+            const x = e.fx[i], y = e.fy[i];
+            if (!chk(x, y, 0) || hash2(x * 5, y * 7) > r.density) continue;
+            const v = noise2(x * 0.35 + t * (r.flow || 0.6), y * 0.6);
+            px(ctx, H.cx + x, H.feetY + y, v > 0.5 ? r.fill[0] : r.fill[1]);
+          }
+        }
+        if (r.dots) {                                          // kwiatki / kamyki rozsiane w pierścieniu
+          for (let i = 0; i < e.fn; i += 7) {
+            const x = e.fx[i], y = e.fy[i];
+            if (hash2(x * 13, y * 11) < 0.25) px(ctx, H.cx + x, H.feetY + y, r.dots[(hash2(x, y * 3) * r.dots.length) | 0]);
+          }
+        }
+        if (o.cracks) {                                        // pęknięcia ziemi (stałe), lekko żarzące się
+          if (!cracks || cracks.rx !== H.rx) {
+            cracks = { rx: H.rx, pix: [] };
+            for (let c = 0; c < 6; c++) {
+              const a = c / 6 * TAU + rand(-0.3, 0.3), L = H.rx * rand(0.7, 1.05);
+              cracks.pix.push(boltPixels(0, 0, Math.cos(a) * L, Math.sin(a) * L / 3, 3, 3, false));
+            }
+          }
+          const glow = 0.5 + 0.5 * Math.sin(t * 2);
+          for (const arr of cracks.pix) for (let i = 0; i < arr.length; i += 2) {
+            px(ctx, H.cx + arr[i], H.feetY + arr[i + 1], (i % 6 === 0 && glow > 0.6) ? o.cracks.glow : o.cracks.color);
+          }
+        }
+        if (o.ripples) {                                       // rozchodzące się kręgi na wodzie
+          for (let j = 0; j < 2; j++) {
+            const k = ((t / o.ripples.period) + j * 0.5) % 1;
+            const rx = Math.round(H.rx * (0.5 + k * 0.9)), ry = Math.max(2, Math.round(rx / 3));
+            const e2 = ellipse(rx, ry);
+            for (let i = 0; i < e2.n; i++) {
+              if (hash2(i, ((t / o.ripples.period) + j * 0.5) | 0) < k * 0.85) continue;
+              px(ctx, H.cx + e2.xs[i], H.feetY + e2.ys[i], o.ripples.color);
+            }
+          }
+        }
+        const off = (t * (r.spin || 6)) | 0;
+        for (let i = 0; i < e.n; i++) {
+          if (r.dash && (i + off) % 3 === 2) continue;
+          px(ctx, H.cx + e.xs[i], H.feetY + e.ys[i], (r.line2 && i % 5 === 0) ? r.line2 : r.line);
+        }
+      },
+      tick(X, st) {
+        if (o.orbit) st.orbitA = (st.orbitA || 0) + X.dt * o.orbit.speed;
+        if (o.swirl) st.swirlA = (st.swirlA || 0) + X.dt * o.swirl.speed;
+      },
+      under(ctx, X, st) {
+        if (o.rays) drawRays(ctx, X, o.rays);
+        if (o.halo2) drawHalo(ctx, X, o.halo2, true);
+        if (o.orbit) drawOrbitPat(ctx, X, st, o.orbit, true);
+        if (o.swirl) drawSwirl(ctx, X, st, o.swirl, true);
+      },
+      over(ctx, X, st) {
+        if (o.orbit) drawOrbitPat(ctx, X, st, o.orbit, false);
+        if (o.swirl) drawSwirl(ctx, X, st, o.swirl, false);
+        if (o.halo2) drawHalo(ctx, X, o.halo2, false);
+      },
+      spawn(X) {
+        for (const em of o.emit || []) {
+          X.rate(em.key || ('e' + em.type), em.rate, () => {
+            const q = emitFrom(X, em.from);
+            X.emit(em.type, q[0] + rand(-2, 2), q[1] + rand(-2, 2), rand(em.vx[0], em.vx[1]), rand(em.vy[0], em.vy[1]),
+              rand(em.life[0], em.life[1]), pick(em.size), pick(em.colors), em.layer === undefined ? OVER_L : em.layer, em.ay || 0, em.c2);
+          });
+        }
+      }
+    };
+  }
+
+  /** Krążące obiekty (kamienie, liście) – tylna połowa za postacią, przednia przed. */
+  function drawOrbitPat(ctx, X, st, ob, back) {
+    const H = X.H, a0 = st.orbitA || 0;
+    const rx = H.rx + (ob.extra || 5), ry = Math.max(3, Math.round(rx / 3));
+    const cy = Math.round(H.headY + (H.feetY - H.headY) * (ob.height || 0.55));
+    for (let i = 0; i < ob.n; i++) {
+      const a = a0 + i * TAU / ob.n, s = Math.sin(a);
+      if (back ? s >= 0 : s < 0) continue;
+      const x = H.cx + Math.round(Math.cos(a) * rx), y = cy + Math.round(s * ry) + Math.round(Math.sin(X.t * 2 + i * 1.7) * (ob.bob || 1.5));
+      const pat = PAT[i % 2 && ob.patS ? ob.patS : ob.pat];
+      drawPattern(ctx, pat, x, y, back ? ob.back : ob.cols);
+    }
+  }
+
+  /** Wirujące podmuchy: łuki elips na kilku wysokościach z ditherowanym ogonem. */
+  function drawSwirl(ctx, X, st, sw, back) {
+    const H = X.H, span = H.feetY - H.headY;
+    for (let i = 0; i < sw.n; i++) {
+      const hf = 0.15 + 0.7 * i / Math.max(1, sw.n - 1);
+      const cy = Math.round(H.headY + span * hf + Math.sin(X.t * 1.3 + i * 2) * 2);
+      const rx = H.rx + 1 + i * 2 - (i === sw.n - 1 ? 3 : 0), ry = Math.max(2, Math.round(rx / 3.2));
+      const a0 = (st.swirlA || 0) * (i & 1 ? -1 : 1) + i * 2.1;
+      const L = 34;
+      for (let s = 0; s < L; s++) {
+        const a = a0 + s * 0.085, sn = Math.sin(a);
+        if (back ? sn >= 0 : sn < 0) continue;
+        const x = H.cx + Math.round(Math.cos(a) * rx), y = cy + Math.round(sn * ry);
+        if (s < L * 0.4 && !chk(x, y, 0)) continue;           // ogon w ditheringu
+        const head = s > L * 0.7;
+        px(ctx, x, y, head ? sw.head : sw.color);
+        if (head) px(ctx, x, y - 1, sw.color);                 // grubsze czoło podmuchu
+      }
+    }
+  }
+
+  /** Aureola nad głową (tylna połowa za postacią). */
+  function drawHalo(ctx, X, hl, back) {
+    const H = X.H, cy = H.headY - 4 + Math.round(Math.sin(X.t * 1.6) * 1);
+    const e = ellipse(7, 2);
+    for (let i = 0; i < e.n; i++) {
+      const y = e.ys[i];
+      if (back ? y >= 0 : y < 0) continue;
+      px(ctx, H.cx + e.xs[i], cy + y, back ? hl.back : ((i + ((X.t * 8) | 0)) % 7 === 0 ? '#ffffff' : hl.color));
+    }
+  }
+
+  /** Promienie światła z góry: ditherowane kolumny gęstniejące ku postaci. */
+  function drawRays(ctx, X, ry) {
+    const H = X.H, top = H.headY - 34, bot = H.headY + 4, fr = (X.t * 8) | 0;
+    for (let i = 0; i < 3; i++) {
+      const x0 = H.cx + Math.round(Math.sin(X.t * 0.6 + i * 2.1) * 9) - 1;
+      const w = i === 1 ? 3 : 2;
+      for (let y = top; y <= bot; y++) {
+        const k = (y - top) / (bot - top);
+        for (let dx = 0; dx < w; dx++) {
+          const x = x0 + dx;
+          if (!chk(x, y, 0) || hash2(x * 7 + fr, y) > k * 0.85) continue;
+          px(ctx, x, y, k > 0.7 ? ry.bright : ry.color);
+        }
+      }
+    }
+  }
+
+  const ROCK_COLS = { o: '#2a1c0c', a: '#dcbc90', b: '#9a7a54', c: '#64482c' };
+  const ROCK_BACK = { o: '#24180c', a: '#7a6248', b: '#56402a', c: '#3c2c1c' };
+  const LEAF_COLS = { a: '#c8ff80', b: '#5ac03e', c: '#8a6a30' };
+  const LEAF_BACK = { a: '#5a9a40', b: '#2e6a26', c: '#4a3418' };
+
+  const ELEMENT_VARIANTS = [
+    makeElement({
+      id: 'water', group: 'Żywioły', name: 'Woda: bąbelki i kręgi na wodzie',
+      pal: ['#f0fdff', '#a8f0ff', '#4ad0f0', '#2aa0e0', '#1a70c0', '#2a8ad0'], wave: 1.2, mist: 0.6,
+      ring: { line: '#c8f6ff', fill: ['#3aa8e8', '#1a70c0'], density: 0.5, flow: 1.2, dash: true },
+      ripples: { color: '#e0faff', period: 1.6 },
+      emit: [
+        { key: 'bub', type: T_BUBBLE, rate: 7, from: 'around', vx: [-3, 3], vy: [-20, -12], life: [0.9, 1.4], size: [1, 2, 2], colors: ['#dff8ff', '#8ee8ff'] },
+        { key: 'drop', type: T_STREAK, rate: 3, from: 'edge', vx: [-2, 2], vy: [22, 34], life: [0.35, 0.6], size: [2], colors: ['#8ee8ff', '#dff8ff'] }
+      ]
+    }),
+    makeElement({
+      id: 'earth', group: 'Żywioły', name: 'Ziemia: krążące kamienie i pęknięcia',
+      pal: ['#f4dcaa', '#c8a060', '#9a7444', '#6e5232', '#4e3a22', '#5e4630'], mist: 0.55,
+      ring: { line: '#b08a58', fill: ['#6e5232', '#4e3a22'], density: 0.55, flow: 0.2, dots: ['#8a8a80', '#a89a80', '#6a6458'] },
+      cracks: { color: '#2a1c0c', glow: '#ff9a3a' },
+      orbit: { n: 5, speed: 1.0, height: 0.6, extra: 8, pat: 'rock', patS: 'rockS', cols: ROCK_COLS, back: ROCK_BACK, bob: 2 },
+      emit: [
+        { key: 'dust', type: T_PUFF, rate: 5, from: 'feet', vx: [-8, 8], vy: [-8, -3], life: [0.7, 1.1], size: [2, 3], colors: ['#8a7050', '#6a5438', '#a08660'], layer: UNDER_L },
+        { key: 'peb', type: T_PIX, rate: 3, from: 'ring', vx: [-4, 4], vy: [-26, -16], life: [0.4, 0.6], size: [1, 2], colors: ['#7a5c3c', '#a08060'], ay: 70 }
+      ]
+    }),
+    makeElement({
+      id: 'wind', group: 'Żywioły', name: 'Wiatr: wirujące podmuchy',
+      pal: ['#ffffff', '#ecfff6', '#c0f2de', '#8edcc4', '#6cc4ac', '#a4e6d2'], wave: 1.4, waveX: 0.3, mist: 0.5,
+      ring: { line: '#eafff6', dash: true, spin: 14 },
+      swirl: { n: 3, speed: 4.2, color: '#e8fff6', head: '#ffffff' },
+      emit: [
+        { key: 'gust', type: T_DASH, rate: 14, from: 'around', vx: [40, 60], vy: [-6, -2], life: [0.3, 0.5], size: [4, 5, 6], colors: ['#ffffff', '#d8fff0'] },
+        { key: 'gust2', type: T_DASH, rate: 10, from: 'around', vx: [-60, -40], vy: [-6, -2], life: [0.3, 0.5], size: [4, 5], colors: ['#ffffff', '#c0f2de'] },
+        { key: 'leafw', type: T_LEAF, rate: 1.5, from: 'around', vx: [-30, 30], vy: [-14, -6], life: [0.8, 1.2], size: [1], colors: ['#a8ec70'], c2: '#4aa83a' }
+      ]
+    }),
+    makeElement({
+      id: 'nature', group: 'Żywioły', name: 'Natura: liście i kwiaty',
+      pal: ['#fbffe0', '#cff088', '#86d84a', '#56b034', '#3a8a2a', '#4a9a34'], mist: 0.6,
+      ring: { line: '#a8e070', fill: ['#56b034', '#3a8a2a'], density: 0.6, flow: 0.3, dots: ['#ff9ad0', '#fff27a', '#ffffff', '#b890ff'] },
+      orbit: { n: 4, speed: 1.3, height: 0.45, extra: 7, pat: 'leaf', patS: 'leafS', cols: LEAF_COLS, back: LEAF_BACK, bob: 2 },
+      emit: [
+        { key: 'leaf', type: T_LEAF, rate: 7, from: 'above', vx: [-4, 4], vy: [10, 16], life: [1.4, 2], size: [1], colors: ['#8ee060', '#c8e050', '#e8c040'], c2: '#3c7a28' },
+        { key: 'pollen', type: T_PIX, rate: 5, from: 'edge', vx: [-4, 4], vy: [-14, -6], life: [0.7, 1.1], size: [1], colors: ['#fff8a0', '#ffffff', '#ffd0f0'] }
+      ]
+    }),
+    makeElement({
+      id: 'poison', group: 'Żywioły', name: 'Trucizna: kwaśna zieleń i fioletowe opary',
+      pal: ['#f4ffd0', '#d8ff50', '#a0e020', '#8a48c0', '#5e2a90', '#7a38b0'], flicker: true, mist: 0.75, halo: 6.5, wave: 0.8,
+      ring: { line: '#c8f040', fill: ['#8a48c0', '#a0e020'], density: 0.65, flow: 1, line2: '#e8ff90' },
+      emit: [
+        { key: 'bub', type: T_BUBBLE, rate: 6, from: 'ring', vx: [-2, 2], vy: [-16, -8], life: [0.7, 1.1], size: [1, 2], colors: ['#d8ff50', '#c080ff'] },
+        { key: 'fume', type: T_PUFF, rate: 6, from: 'edge', vx: [-5, 5], vy: [-12, -6], life: [0.9, 1.3], size: [2, 3], colors: ['#7a38b0', '#5e2a90', '#9a58d0'], layer: UNDER_L, c2: '#d8ff50' },
+        { key: 'drip', type: T_STREAK, rate: 4, from: 'body', vx: [0, 0], vy: [18, 28], life: [0.4, 0.7], size: [2, 3], colors: ['#a8f040', '#c8ff60'] }
+      ]
+    }),
+    makeElement({
+      id: 'shadow', group: 'Żywioły', name: 'Mrok: czarno-fioletowy dym',
+      pal: ['#120818', '#2a1038', '#4a1c64', '#3a1450', '#24102e', '#2c0e3a'], flicker: true, mist: 0.8, halo: 7, wave: 1,
+      crackle: { p: 0.02, color: '#c070ff' },
+      ring: { line: '#7a34a8', fill: ['#2a1038', '#120818'], density: 0.8, flow: 0.4 },
+      emit: [
+        { key: 'smk', type: T_PUFF, rate: 9, from: 'edge', vx: [-6, 6], vy: [-14, -6], life: [0.9, 1.4], size: [2, 3, 3], colors: ['#1a0a24', '#2a1038', '#0c0610'], layer: UNDER_L, c2: '#c070ff' },
+        { key: 'smk2', type: T_PUFF, rate: 3, from: 'top', vx: [-4, 4], vy: [-18, -10], life: [1, 1.4], size: [2, 3], colors: ['#1a0a24', '#2a1038'], layer: OVER_L },
+        { key: 'spk', type: T_XSTAR, rate: 2, from: 'edge', vx: [-2, 2], vy: [-6, -2], life: [0.4, 0.7], size: [1], colors: ['#c070ff', '#e0a0ff'] }
+      ]
+    }),
+    makeElement({
+      id: 'light', group: 'Żywioły', name: 'Światło: aureola i promienie',
+      pal: ['#ffffff', '#fffbe0', '#fff0a0', '#ffe070', '#f0c040', '#ffe898'], mist: 0.55, halo: 6.5,
+      ring: { line: '#fff4b0', line2: '#ffffff', fill: ['#fff0a0', '#ffe070'], density: 0.35, flow: 0.8 },
+      halo2: { color: '#ffe070', back: '#c8a030' }, rays: { color: '#fff2b0', bright: '#ffffff' },
+      emit: [
+        { key: 'st8', type: T_STAR8, rate: 3, from: 'body', vx: [0, 0], vy: [-6, -2], life: [0.5, 0.8], size: [3, 3, 4], colors: ['#fff4b0', '#ffe070'] },
+        { key: 'feat', type: T_LEAF, rate: 2, from: 'above', vx: [-3, 3], vy: [8, 12], life: [1.4, 2], size: [1], colors: ['#ffffff'], c2: '#e8dcb8' },
+        { key: 'mote', type: T_PIX, rate: 6, from: 'around', vx: [-2, 2], vy: [-12, -5], life: [0.8, 1.2], size: [1], colors: ['#fffbe0', '#ffffff', '#ffe070'] }
+      ]
     })
   ];
   // Tęcza: poziomy jasności dla warstw obrysu
@@ -1023,7 +1332,7 @@
   const AURAS = [
     {
       id: 'arcane',
-      name: 'Arkana (fiolet/róż)',
+      name: 'Arkana: wznoszące się pierścienie', group: 'Magia',
       fallback: ['#ffd8ff', '#c050ff'],
       prep(F) {
         F.pulse = 0.5 + 0.5 * Math.sin(F.t * TAU / 1.6);
@@ -1079,7 +1388,7 @@
     },
     {
       id: 'rainbow',
-      name: 'Tęcza (RGB)',
+      name: 'Tęcza: kolory płynące po spektrum', group: 'Magia',
       fallback: ['#ffffff', '#ff60c0'],
       prep(F) {
         F.hue = (F.t / 2.6 * 360) % 360;
@@ -1112,7 +1421,8 @@
       }
     },
     ...FIRE_VARIANTS,
-    ...ICE_VARIANTS
+    ...ICE_VARIANTS,
+    ...ELEMENT_VARIANTS
   ];
   const auraById = (id) => AURAS.find((a) => a.id === id) || null;
 
@@ -1189,7 +1499,7 @@
       tmp2[1] = H.camY + H.feetY + Math.sin(a) * H.ry;
       return tmp2;
     },
-    emit: (type, x, y, vx, vy, life, size, color, layer, ay) => Particles.spawn(type, x, y, vx, vy, life, size, color, layer, ay),
+    emit: (type, x, y, vx, vy, life, size, color, layer, ay, c2) => Particles.spawn(type, x, y, vx, vy, life, size, color, layer, ay, c2),
     rate(key, perSec, fn) {
       let a = (R.acc[key] || 0) + perSec * X.dt;
       if (a > 5) a = 5;
@@ -1422,7 +1732,7 @@
     const chks = {};
 
     const CSS = `
-#mga-panel{position:fixed;z-index:2147483000;width:226px;font:12px/1.35 Arial,Helvetica,sans-serif;color:#e4dbe9;
+#mga-panel{position:fixed;z-index:2147483000;width:290px;font:12px/1.35 Arial,Helvetica,sans-serif;color:#e4dbe9;
   background:rgba(14,10,20,.93);border:1px solid #4d3a63;border-radius:4px;box-shadow:0 0 0 1px #000,0 4px 18px rgba(0,0,0,.6),0 0 10px rgba(150,80,220,.18);user-select:none}
 #mga-panel.mga-hidden{display:none}
 #mga-panel .mga-head{display:flex;align-items:center;gap:4px;padding:4px 6px;cursor:move;border-bottom:1px solid #2e2340;
@@ -1445,7 +1755,7 @@
 
     function clampPos() {
       if (!root) return;
-      const w = root.offsetWidth || 226, h = root.offsetHeight || 30;
+      const w = root.offsetWidth || 290, h = root.offsetHeight || 30;
       const x = clamp(S.panelX == null ? 12 : S.panelX, 0, Math.max(0, W.innerWidth - w));
       const y = clamp(S.panelY == null ? 140 : S.panelY, 0, Math.max(0, W.innerHeight - h));
       root.style.left = x + 'px';
@@ -1495,10 +1805,13 @@
       const off = document.createElement('option');
       off.value = 'off'; off.textContent = 'wyłączone';
       sel.appendChild(off);
+      const groups = {};                                      // grupy w liście: Magia, Ogień, Lód i błyskawice, Żywioły
       AURAS.forEach((a) => {
+        const gname = a.group || 'Inne';
+        if (!groups[gname]) { groups[gname] = document.createElement('optgroup'); groups[gname].label = gname; sel.appendChild(groups[gname]); }
         const o = document.createElement('option');
         o.value = a.id; o.textContent = a.name;
-        sel.appendChild(o);
+        groups[gname].appendChild(o);
       });
 
       sel.addEventListener('change', () => { S.aura = sel.value; saveSettings(); });
