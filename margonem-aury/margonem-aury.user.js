@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Margonem – Aury postaci
 // @namespace    https://github.com/Harkryn/Dodatki
-// @version      2.1.0
+// @version      2.2.0
 // @description  Kosmetyczne aury pixel-art wokół Twojej postaci w nowym interfejsie (NI): warstwowy obrys dopasowany do sprite'a z ditheringiem, pierścień pod stopami, iskierki, ogień, burza z piorunami, tęcza i ślad cienia. Tylko po stronie klienta – nic nie wysyła i niczego nie zmienia w logice gry.
 // @author       Harkryn
 // @match        https://*.margonem.pl/*
@@ -35,7 +35,7 @@
 
   const W = window;
   if (W.__mgaAury) return;                    // druga kopia skryptu – nic nie rób
-  const VERSION = '2.1.0';
+  const VERSION = '2.2.0';
   const LOG = '[Aury]';
   const STORE_KEY = 'mga-settings-v1';
   const TAU = Math.PI * 2;
@@ -383,9 +383,15 @@
   /* =====================================================================
    * 4. CZĄSTECZKI (pula obiektów, limit 80, współrzędne świata w pikselach mapy, rysowane pikselami)
    * ===================================================================== */
-  const T_STAR = 1, T_XSTAR = 2, T_PIX = 3, T_TRI = 4, T_ORING = 5, T_STREAK = 6, T_SMOKE = 7, T_EMBER = 8, T_STAR8 = 9;
+  const T_STAR = 1, T_XSTAR = 2, T_PIX = 3, T_TRI = 4, T_ORING = 5, T_STREAK = 6, T_SMOKE = 7, T_EMBER = 8, T_STAR8 = 9, T_PUFF = 10, T_FLAKE = 11;
   const UNDER_L = 0, OVER_L = 1;
-  const EMBER_COLORS = ['#fffbe0', '#fff2a0', '#ffd860', '#ffb030', '#ff8a20', '#e85a14', '#b03a10', '#7a2408'];
+  // Drobiny żaru gasnące z wiekiem – paleta wybierana kluczem w p.color.
+  const EMBER_PALETTES = {
+    fire: ['#fffbe0', '#fff2a0', '#ffd860', '#ffb030', '#ff8a20', '#e85a14', '#b03a10', '#7a2408'],
+    hell: ['#ffd8a8', '#ff9a50', '#ff6a2a', '#e8381a', '#b01810', '#7a0c0c', '#4a0606', '#2a0404'],
+    blue: ['#ffffff', '#dcf8ff', '#9ee6ff', '#5cc8ff', '#3a9cff', '#2a6ae0', '#1e44a8', '#14287a'],
+    gold: ['#ffffff', '#fff8d0', '#fff0a0', '#ffe070', '#ffc840', '#e8a020', '#b07a18', '#6a4a10']
+  };
 
   const Particles = (() => {
     const MAX = 80;
@@ -478,9 +484,28 @@
             break;
           }
           case T_EMBER:                          // drobina ognia: kolor gaśnie z wiekiem
-            fs(ctx, EMBER_COLORS[Math.min(7, (k * 8) | 0)]);
+            fs(ctx, (EMBER_PALETTES[p.color] || EMBER_PALETTES.fire)[Math.min(7, (k * 8) | 0)]);
             ctx.fillRect(x, y, 1, p.size);
             break;
+          case T_FLAKE: {                        // płatek śniegu: kołysze się na boki
+            const fx = x + Math.round(Math.sin(p.life * 3 + p.seed * 6) * 1.5);
+            fs(ctx, p.color);
+            if (p.size > 1) { ctx.fillRect(fx - 1, y, 3, 1); ctx.fillRect(fx, y - 1, 1, 3); } else ctx.fillRect(fx, y, 1, 1);
+            break;
+          }
+          case T_PUFF: {                         // ciemny, ditherowany kłąb dymu z żarzącym się punktem
+            const r = 1 + Math.round(k * p.size);
+            for (let dy = -r; dy <= r; dy++) {
+              for (let dx = -r; dx <= r; dx++) {
+                if (Math.abs(dx) + Math.abs(dy) > r) continue;
+                if (((x + dx + y + dy) & 1) !== 0) continue;
+                if (hash2(dx * 7 + ((p.seed * 1e4) | 0), dy) < k * 0.8) continue;
+                px(ctx, x + dx, y + dy, p.color);
+              }
+            }
+            if (p.seed < 0.35 && k < 0.5) px(ctx, x, y, '#ff5a1a');
+            break;
+          }
           case T_SMOKE: {                        // ditherowany kłąb cienia
             const r = 1 + Math.round(k * p.size);
             const drop = k * 0.8;
@@ -523,20 +548,8 @@
     core1: rgba('#ffffff'), core2: rgba('#ffd8ff'), mag: rgba('#e070ff'), vio: rgba('#a040ee'),
     ind1: rgba('#6a3ad6', 235), ind2: rgba('#3d2ca6', 225), ind3: rgba('#2c2690', 205)
   };
-  // Ogień
-  const Fp = {
-    core: rgba('#fffbe0'), yel: rgba('#ffe45a'), amb: rgba('#ffbe32'), ora: rgba('#ff8a1e'), red: rgba('#e8501a'),
-    dark: rgba('#b03418', 225), dark2: rgba('#8a2614', 190), dark3: rgba('#6a1c10', 150)
-  };
-  const FLAME_RAMP = ['#d8400f', '#ff7418', '#ffae2a', '#ffe45a', '#fffbe0'];
-  // Lód / elektryczność: jasne, lodowe kolory
-  const Sp = {
-    core: rgba('#ffffff'), ice: rgba('#dcfbff'), cyan: rgba('#9eeaff'), c1: rgba('#6fd0ff', 240),
-    c2: rgba('#48b0f0', 225), c3: rgba('#4aa8e8', 185), white: rgba('#ffffff')
-  };
-
-  /** Język ognia w pikselach: szeroka podstawa, ostry, postrzępiony czubek, jasny środek. */
-  function drawTongue(ctx, X, tg) {
+  /** Język ognia w pikselach: szeroka podstawa, ostry, postrzępiony czubek, jasny środek. ramp: 5 kolorów krawędź → rdzeń. */
+  function drawTongue(ctx, X, tg, ramp) {
     const k = tg.age / tg.life;
     if (k < 0 || k >= 1) return;
     const H = X.H;
@@ -554,27 +567,438 @@
         if (v > 0.75 && !chk(x, y, 0)) continue;         // postrzępiony czubek
         const e = Math.abs(dx) / (half + 0.6);
         const heat = (1 - v * 0.7) * (1 - e * e);
-        px(ctx, x, y, FLAME_RAMP[heat > 0.62 ? 4 : heat > 0.45 ? 3 : heat > 0.28 ? 2 : heat > 0.12 ? 1 : 0]);
+        px(ctx, x, y, ramp[heat > 0.62 ? 4 : heat > 0.45 ? 3 : heat > 0.28 ? 2 : heat > 0.12 ? 1 : 0]);
       }
     }
   }
 
-  /** Kryształ lodu przy stopach: szpikulec 2 px → 1 px, oświetlona prawa strona, błysk na czubku. */
-  function drawShard(ctx, X, s) {
+  /** Kryształ lodu przy stopach: szpikulec 2 px → 1 px, oświetlona prawa strona, błysk na czubku. c: [podstawa, ciało, światło, czubek] */
+  function drawShard(ctx, X, s, c) {
     const H = X.H;
     const h = s.h - (Math.sin(X.t * 1.2 + s.ph) > 0.6 ? 1 : 0);
     const bx = H.cx + s.dx, by = H.feetY + s.dy;
     for (let r = 0; r < h; r++) {
       const x = bx + Math.round(s.lean * r), y = by - r;
-      if (r === 0) { px(ctx, x - 1, y, '#4aa0e0'); px(ctx, x, y, '#6cc4f4'); px(ctx, x + 1, y, '#4aa0e0'); continue; }
-      if (r < h * 0.45) { px(ctx, x, y, '#a8ecff'); px(ctx, x + 1, y, '#ffffff'); }
-      else px(ctx, x, y, r === h - 1 ? '#ffffff' : '#c8f4ff');
+      if (r === 0) { px(ctx, x - 1, y, c[0]); px(ctx, x, y, c[1]); px(ctx, x + 1, y, c[0]); continue; }
+      if (r < h * 0.45) { px(ctx, x, y, c[1]); px(ctx, x + 1, y, c[2]); }
+      else px(ctx, x, y, r === h - 1 ? c[2] : c[3]);
     }
     if (Math.sin(X.t * 3 + s.ph * 2) > 0.85) {           // błysk na czubku
       const x = bx + Math.round(s.lean * (h - 1)), y = by - h;
-      px(ctx, x, y - 1, '#ffffff'); px(ctx, x - 1, y, '#bff4ff'); px(ctx, x + 1, y, '#bff4ff');
+      px(ctx, x, y - 1, '#ffffff'); px(ctx, x - 1, y, c[3]); px(ctx, x + 1, y, c[3]);
     }
   }
+
+  /** Krążący kryształ: romb 5×7 z ciemnym konturem (widoczny też na jasnym tle), tylne ciemniejsze. */
+  const CRYSTAL = ['..o..', '.oWo.', 'obWco', 'obWco', 'obWco', '.obo.', '..o..'];
+  function drawCrystal(ctx, x, y, back) {
+    const col = back
+      ? { o: '#1c3a66', W: '#8cc4e8', b: '#5a9ccc', c: '#3c7cb0' }
+      : { o: '#1e4a8c', W: '#ffffff', b: '#bff0ff', c: '#5ab8f0' };
+    for (let r = 0; r < CRYSTAL.length; r++) {
+      const row = CRYSTAL[r];
+      for (let i = 0; i < row.length; i++) if (row[i] !== '.') px(ctx, x - 2 + i, y - 3 + r, col[row[i]]);
+    }
+  }
+
+  /** Piksele zygzaka z poświatą (core + glow obok + rzadki outer dalej). */
+  function drawBoltPix(ctx, arr, ox, oy, core, glow, outer) {
+    for (let i = 0; i < arr.length; i += 2) {
+      const x = ox + arr[i], y = oy + arr[i + 1];
+      px(ctx, x - 1, y, glow); px(ctx, x + 1, y, glow);
+      if (outer && chk(x, y, 0)) { px(ctx, x - 2, y, outer); px(ctx, x + 2, y, outer); }
+    }
+    for (let i = 0; i < arr.length; i += 2) px(ctx, ox + arr[i], oy + arr[i + 1], core);
+  }
+
+  /* ---------- Fabryka aur ognia ---------- */
+  function makeFire(o) {
+    const band = o.band.map((c) => rgba(c)), core = rgba(o.core);
+    const haze = [rgba(o.haze[0], 225), rgba(o.haze[1], 190), rgba(o.haze[2], 150)];
+    const tg = Object.assign({ big: 4, small: 3, h: [13, 19], w: [2.4, 3.6] }, o.tongues || {});
+    return {
+      id: o.id, name: o.name, fallback: [o.core, o.band[2]],
+      prep(F) {
+        const Wd = Sil.W, Hd = Sil.H;
+        if (!F.colN || F.colN.length !== Wd) F.colN = new Float32Array(Wd);
+        if (!F.rowN || F.rowN.length !== Hd) F.rowN = new Float32Array(Hd);
+        // migotanie krawędzi: szum liczony raz na wiersz i raz na kolumnę (nie na każdy piksel)
+        for (let x = 0; x < Wd; x++) F.colN[x] = noise2(x * 0.55 + 2.7, F.t * 3.3);
+        for (let y = 0; y < Hd; y++) F.rowN[y] = noise2(y * 0.45 + F.t * 8, 5.1);
+        F.feetRow = Sil.bbox.maxY + Sil.P;
+        F.heat = (F.t * 10) | 0;                               // przesuw żaru w górę (1 px / 0,1 s)
+      },
+      shade(d, x, y, F) {
+        let lim = (o.thick || 3.1) + 1.1 * F.rowN[y] + 0.8 * F.colN[x];
+        const low = y > F.feetRow - 1;
+        if (low) lim = Math.min(lim, 2);
+        if (d <= 1.01) return core;
+        if (d <= lim) {
+          const r = d / lim;
+          return r <= 0.5 ? band[0] : r <= 0.72 ? band[1] : r <= 0.88 ? band[2] : band[3];
+        }
+        if (low) return null;
+        const hz = d - lim;                                    // żar i drgające powietrze wokół
+        if (hz <= 1.5) return chk(x, y, 0) ? haze[0] : null;
+        const n = hash2(x, y + F.heat);
+        if (hz <= 4) return chk(x, y, 0) && n < (o.hazeDense || 0.55) ? haze[1] : null;
+        if (hz <= 7) return chk(x, y, 0) && n < (o.hazeDense || 0.55) * 0.4 ? haze[2] : null;
+        return null;
+      },
+      tick(X, st) {
+        if (!st.tongues) st.tongues = [];
+        const T = st.tongues;
+        for (let i = T.length - 1; i >= 0; i--) { T[i].age += X.dt; if (T[i].age >= T[i].life) T.splice(i, 1); }
+        let big = 0, small = 0;
+        for (const q of T) { if (q.small) small++; else big++; }
+        const top = Sil.topEdge || [], side = Sil.sideEdge || [];
+        while (big < tg.big && top.length) {                   // języki nad głową i barkami, rozłożone na szerokość
+          let i = 0, best = -1;
+          for (let tries = 0; tries < 6; tries++) {
+            const j = ((Math.random() * top.length / 2) | 0) * 2;
+            let dmin = 99;
+            for (const q of T) if (!q.small) dmin = Math.min(dmin, Math.abs(q.sx - top[j]));
+            if (dmin > best) { best = dmin; i = j; }
+          }
+          T.push({ sx: top[i], sy: top[i + 1], age: -rand(0, 0.12), life: rand(0.4, 0.7), h: rand(tg.h[0], tg.h[1]), w: rand(tg.w[0], tg.w[1]), ph: rand(0, TAU), lean: rand(-0.5, 0.5), small: false });
+          big++;
+        }
+        while (small < tg.small && side.length) {              // mniejsze, z boków, odchylone na zewnątrz
+          const i = ((Math.random() * side.length / 2) | 0) * 2;
+          const out = side[i] < Sil.fw / 2 ? -1 : 1;
+          T.push({ sx: side[i] + out, sy: side[i + 1], age: -rand(0, 0.2), life: rand(0.3, 0.5), h: rand(5, 9), w: rand(1.4, 2.2), ph: rand(0, TAU), lean: out * rand(0.4, 0.9), small: true });
+          small++;
+        }
+      },
+      under(ctx, X, st) { if (st.tongues) for (const q of st.tongues) drawTongue(ctx, X, q, o.ramp); },
+      ground(ctx, X) {
+        const H = X.H, e = ellipse(H.rx, H.ry), t = X.t, f = o.ring.fill;
+        for (let i = 0; i < e.fn; i++) {                      // żar: ditherowane wypełnienie
+          const x = e.fx[i], y = e.fy[i];
+          if (!chk(x, y, 0)) continue;
+          const v = noise2(x * 0.35 + t * 1.5, y * 0.6 - t * 2);
+          px(ctx, H.cx + x, H.feetY + y, v > 0.55 ? f[0] : (v > 0.3 ? f[1] : f[2]));
+        }
+        for (let i = 0; i < e.n; i++) px(ctx, H.cx + e.xs[i], H.feetY + e.ys[i], (i % 5 === 0) ? o.ring.line2 : o.ring.line);
+        const k = (t % 1.1) / 1.1;                             // rozchodzący się drugi pierścień (puls)
+        const rx = H.rx + Math.round(k * 7), ry = Math.max(2, Math.round(rx / 3));
+        const e2 = ellipse(rx, ry);
+        for (let i = 0; i < e2.n; i++) {
+          if (hash2(i, (t / 1.1) | 0) < k) continue;
+          px(ctx, H.cx + e2.xs[i], H.feetY + e2.ys[i], o.ring.pulse);
+        }
+      },
+      spawn(X) {
+        X.rate('spark', o.sparkRate || 6, () => {
+          const p = X.edge();
+          X.emit(T_STREAK, p[0] + rand(-2, 2), p[1] - rand(2, 6), rand(-4, 4), rand(-40, -24), rand(0.35, 0.65), pick([2, 3]), pick(o.sparks));
+        });
+        X.rate('ember', o.emberRate || 8, () => {
+          const p = X.edge();
+          X.emit(T_EMBER, p[0] + rand(-3, 3), p[1] - rand(0, 4), rand(-7, 7), rand(-30, -14), rand(0.6, 1.1), 1, o.embers);
+        });
+        if (o.smoke) {
+          X.rate('smoke', 7, () => {                          // ciemny dym unoszący się znad głowy
+            const top = Sil.topEdge, H = X.H, i = ((Math.random() * top.length / 2) | 0) * 2;
+            X.emit(T_PUFF, H.camX + H.x + top[i] + rand(-2, 2), H.camY + H.y + top[i + 1] - rand(4, 10), rand(-4, 4), rand(-18, -10), rand(0.8, 1.2), pick([2, 3]), pick(o.smoke), UNDER_L);
+          });
+        }
+        if (o.stars) {
+          X.rate('star', 5, () => {
+            const p = Math.random() < 0.5 ? X.body() : X.edge();
+            X.emit(T_STAR, p[0] + rand(-3, 3), p[1] + rand(-3, 3), rand(-2, 2), rand(-10, -4), rand(0.5, 0.9), pick([2, 3]), pick(o.stars));
+          });
+        }
+      }
+    };
+  }
+
+  /* ---------- Fabryka aur lodu i elektryczności ---------- */
+  function makeIce(o) {
+    const p = o.pal;
+    const P_ = { core: rgba(p[0]), ice: rgba(p[1]), cyan: rgba(p[2]), c1: rgba(p[3], 240), c2: rgba(p[4], 225), c3: rgba(p[5], 185), white: rgba('#ffffff') };
+    const halo = o.halo || 6;
+    return {
+      id: o.id, name: o.name, fallback: [p[0], p[3]],
+      prep(F) {
+        F.halo = halo + 0.7 * Math.sin(F.t * TAU / 1.3);
+        F.ph = o.calm ? 0 : ((F.t * 7) | 0) & 1;               // elektryczne migotanie ditheringu (mróz: spokojny)
+        F.seed = (F.t * (o.calm ? 4 : 20)) | 0;
+      },
+      shade(d, x, y, F) {
+        if (d <= 1.01) return P_.core;
+        if (d > 1.5 && d <= F.halo && hash2(x * 31 + F.seed, y * 17) < (o.crackle == null ? 0.03 : o.crackle)) return P_.white;
+        if (d <= 2.01) return P_.ice;
+        if (d <= 3.01) return P_.cyan;
+        if (d <= 4.3) return chk(x, y, F.ph) ? P_.c1 : P_.c2;
+        if (d <= F.halo) return chk(x, y, F.ph) && hash2(x, y) < (o.mist || 0.7) ? P_.c3 : null;
+        return null;
+      },
+      ground(ctx, X) {
+        const H = X.H, e = ellipse(H.rx, H.ry), off = (X.t * 8) | 0, gl = (X.t * 6) | 0;
+        if (o.frost) {
+          for (let i = 0; i < e.fn; i++) {                    // szron: rzadkie jasne piksele + migoczące błyski
+            const x = e.fx[i], y = e.fy[i];
+            if (!chk(x, y, 0)) continue;
+            if (hash2(x + 40, y * 3 + gl) < 0.05) px(ctx, H.cx + x, H.feetY + y, '#ffffff');
+            else if (hash2(x * 5, y * 7) < o.frost) px(ctx, H.cx + x, H.feetY + y, o.ring.frost);
+          }
+        }
+        for (let i = 0; i < e.n; i++) {
+          if ((i + off) % 3 === 2) continue;
+          px(ctx, H.cx + e.xs[i], H.feetY + e.ys[i], o.ring.line);
+        }
+      },
+      tick(X, st) {
+        const H = X.H;
+        if (o.lightning) {
+          if (st.next === undefined) { st.next = X.t + rand(1.2, 2.5); st.cloudFlash = 0; }
+          if (!st.strike && X.t >= st.next) {
+            st.strike = { t0: X.t, dur: rand(0.16, 0.24), pix: null, regen: 0 };
+            st.shock = { t0: X.t };
+            st.next = X.t + rand(3, 6);
+            st.cloudFlash = 1;
+            if (S.particles) {
+              for (let i = 0; i < 8; i++) {
+                const f = X.feet();
+                X.emit(T_STREAK, f[0], f[1] - rand(0, 2), rand(-25, 25), rand(-30, -10), rand(0.2, 0.4), 2, pick(['#ffffff', o.glow]));
+              }
+            }
+          }
+          if (st.strike && X.t - st.strike.t0 > st.strike.dur) st.strike = null;
+          if (st.shock && X.t - st.shock.t0 > 0.6) st.shock = null;
+          st.cloudFlash = Math.max(0, st.cloudFlash - X.dt * 5);
+        }
+        if (o.shards && (!st.shards || st.shardRx !== H.rx)) {  // kryształy lodu przy stopach
+          st.shardRx = H.rx; st.shards = [];
+          const n = o.shards.n;
+          for (let i = 0; i < n; i++) {
+            const u = (i / (n - 1)) * 2 - 1;
+            st.shards.push({ dx: Math.round(u * H.rx * 0.95 + rand(-1, 1)), dy: Math.round(rand(-2, 2)),
+              h: Math.max(3, Math.round(rand(o.shards.h[0], o.shards.h[1]) * (1 - Math.abs(u) * 0.35))), lean: u * rand(0.15, 0.5), ph: rand(0, TAU) });
+          }
+        }
+        if (o.arcs && (!st.arcs || X.t >= st.arcs.until)) {    // łuki po ziemi: krótko, z przerwami, z iglicami
+          const on = !st.arcs || !st.arcs.on;
+          st.arcs = { on, until: X.t + (on ? rand(0.06, 0.12) : rand(0.04, 0.2)), pix: [] };
+          if (on) {
+            const n = 2 + (Math.random() * 2 | 0);
+            for (let i = 0; i < n; i++) {
+              const s = Math.random() < 0.5 ? -1 : 1;
+              const arc = boltPixels(s * 2, rand(-1, 1), s * rand(H.rx * 0.5, H.rx * 1.25), rand(-2, 2), 4, 3, true);
+              const spikes = [];
+              for (let j = 0; j < arc.length; j += 2) if (Math.random() < 0.15) spikes.push(arc[j], arc[j + 1] - 1, arc[j], arc[j + 1] - 2);
+              st.arcs.pix.push(arc.concat(spikes));
+            }
+          }
+        }
+        if (o.crawl && (!st.crawl || X.t >= st.crawl.until)) { // trzaski skaczące po krawędzi sylwetki
+          st.crawl = { until: X.t + rand(0.05, 0.1), arcs: [] };
+          const n = Math.random() * (o.crawl + 1) | 0, e = Sil.edge;
+          for (let i = 0; i < n && e.length; i++) {
+            const j = ((Math.random() * e.length / 2) | 0) * 2;
+            const dx = e[j] - Sil.fw / 2, dy = e[j + 1] - Sil.fh * 0.55;
+            const len = Math.hypot(dx, dy) || 1, L = rand(4, 8);
+            st.crawl.arcs.push({ x: e[j], y: e[j + 1], pix: boltPixels(0, 0, dx / len * L, dy / len * L, 3, 2, false) });
+          }
+        }
+        if (o.zaps && (!st.zap || X.t >= st.zap.until)) {      // przeskoki: z powietrza w krawędź postaci
+          const on = !st.zap || !st.zap.on;
+          st.zap = { on, until: X.t + (on ? rand(0.08, 0.14) : rand(0.15, 0.5)), list: [] };
+          if (on) {
+            const n = 1 + (Math.random() * 2 | 0), e = Sil.edge;
+            for (let i = 0; i < n && e.length; i++) {
+              const j = ((Math.random() * e.length / 2) | 0) * 2;
+              const dx = e[j] - Sil.fw / 2, dy = e[j + 1] - Sil.fh * 0.5;
+              const len = Math.hypot(dx, dy) || 1, L = rand(10, 16);
+              const sx = e[j] + dx / len * L, sy = e[j + 1] + dy / len * L;
+              st.zap.list.push({ x: sx, y: sy, pix: boltPixels(0, 0, e[j] - sx, e[j + 1] - sy, 5, 3, false) });
+            }
+          }
+        }
+        if (o.lightning && S.particles && Math.random() < X.dt * 1.6) {   // kropla z chmurki
+          X.emit(T_STREAK, H.camX + H.cx + rand(-9, 9), H.camY + H.headY - 6, 0, rand(60, 80), rand(0.22, 0.32), 3, '#d8f4ff');
+        }
+        if (o.orbit) st.orbitA = (st.orbitA || 0) + X.dt * o.orbit.speed;
+      },
+      under(ctx, X, st) {
+        const H = X.H;
+        if (st.shards) for (const s of st.shards) if (s.dy < 0) drawShard(ctx, X, s, o.shardColors);
+        if (o.orbit) drawOrbit(ctx, X, st, true);
+        if (!st.shock) return;
+        for (const lag of [0, 0.12]) {                         // podwójna fala uderzeniowa
+          const k = (X.t - st.shock.t0 - lag) / 0.48;
+          if (k < 0 || k >= 1) continue;
+          const rx = Math.round(H.rx + k * H.rx * 1.4), ry = Math.max(2, Math.round(rx / 3));
+          const e = ellipse(rx, ry);
+          for (let i = 0; i < e.n; i++) {
+            if (hash2(i, 77 + lag * 100) < k * 0.9) continue;
+            px(ctx, H.cx + e.xs[i], H.feetY + e.ys[i], lag ? o.glow : '#ffffff');
+          }
+        }
+      },
+      over(ctx, X, st) {
+        const H = X.H, t = X.t;
+        if (st.shards) for (const s of st.shards) if (s.dy >= 0) drawShard(ctx, X, s, o.shardColors);
+        if (o.orbit) drawOrbit(ctx, X, st, false);
+        if (o.arcs && st.arcs && st.arcs.on) {
+          for (const arc of st.arcs.pix) {
+            for (let i = 0; i < arc.length; i += 2) {
+              const x = H.cx + arc[i], y = H.feetY + arc[i + 1];
+              if (chk(x, y, 0)) px(ctx, x, y - 1, o.glow);
+              px(ctx, x, y, '#ffffff');
+            }
+          }
+        }
+        if (o.crawl && st.crawl) {
+          for (const a of st.crawl.arcs) {
+            const ox = H.x + Math.round(a.x), oy = H.y + Math.round(a.y);
+            for (let i = 0; i < a.pix.length; i += 2) {
+              const x = ox + a.pix[i], y = oy + a.pix[i + 1];
+              if (chk(x, y, 1)) px(ctx, x + 1, y, o.glow);
+              px(ctx, x, y, '#ffffff');
+            }
+          }
+        }
+        if (o.zaps && st.zap && st.zap.on) {
+          for (const z of st.zap.list) drawBoltPix(ctx, z.pix, H.x + Math.round(z.x), H.y + Math.round(z.y), '#ffffff', o.glow, o.outer);
+        }
+        if (!o.lightning) return;
+        // chmurka: ditherowana, ciemnoniebieska, z jaśniejszym wierzchem
+        const cx = H.cx, cy = H.headY - 8 + Math.round(Math.sin(t * 1.5));
+        const fl = Math.max(st.cloudFlash || 0, st.strike ? 0.6 : 0);
+        const bump = (dx, c, w, hgt) => hgt * Math.exp(-((dx - c) * (dx - c)) / (2 * w * w));
+        for (let dx = -14; dx <= 14; dx++) {
+          const ax = Math.abs(dx);
+          const hgt = bump(dx, -7, 3.2, 4) + bump(dx, 0, 3.8, 6) + bump(dx, 7, 3.2, 4.5) + 0.6 * Math.sin(t * 1.3 + dx * 0.5);
+          const top = -Math.round(hgt);
+          const bot = ax > 11 ? 0 : 1;
+          if (top > bot) continue;
+          for (let dy = top; dy <= bot; dy++) {
+            const x = cx + dx, y = cy + dy;
+            const inner = dy > top && dy < bot && ax < 11;
+            if (!inner && !chk(x, y, 0)) continue;
+            let c;
+            if (dy === top) c = fl > 0.3 ? '#e8f8ff' : '#5f7fe4';
+            else if (dy === top + 1) c = fl > 0.3 ? '#bfe6ff' : (chk(x, y, 0) ? '#3a58b4' : '#2a3f8c');
+            else c = chk(x, y, 0) ? (fl > 0.3 ? '#a8dcff' : '#26398a') : (fl > 0.3 ? '#6aa8f0' : '#18214f');
+            px(ctx, x, y, c);
+          }
+        }
+        if (st.strike) {                                       // piorun z chmurki w postać
+          const s = st.strike;
+          if (!s.pix || t >= s.regen) {
+            const targetY = Math.round((H.headY + (H.feetY - H.headY) * 0.35) - (cy + 2));
+            s.pix = boltPixels(0, 0, rand(-2, 2), targetY, 10, 4, false);
+            const m = 2 * ((s.pix.length / 4) | 0);
+            s.branch = boltPixels(s.pix[m], s.pix[m + 1], s.pix[m] + rand(-8, 8), s.pix[m + 1] + rand(4, 8), 4, 2, false);
+            s.regen = t + 0.06;
+          }
+          drawBoltPix(ctx, s.pix, cx, cy + 2, '#ffffff', o.glow, o.outer);
+          drawBoltPix(ctx, s.branch, cx, cy + 2, '#ffffff', o.glow, o.outer);
+        }
+      },
+      spawn(X) {
+        X.rate('star', o.starRate || 4, () => {
+          const q = Math.random() < 0.6 ? X.body() : X.edge();
+          X.emit(T_STAR8, q[0] + rand(-2, 2), q[1] + rand(-2, 2), 0, rand(-5, -1), rand(0.45, 0.8), pick([3, 3, 4]), pick(o.stars));
+        });
+        X.rate('x', 3, () => {
+          const q = Math.random() < 0.5 ? X.body() : X.edge();
+          X.emit(T_XSTAR, q[0] + rand(-3, 3), q[1] + rand(-3, 3), 0, rand(-4, -1), rand(0.4, 0.7), 1, o.stars[0]);
+        });
+        if (o.arcs || o.lightning) {
+          X.rate('spark', 7, () => {
+            const f = X.feet();
+            X.emit(T_STREAK, f[0], f[1] - rand(0, 3), rand(-6, 6), rand(-22, -10), rand(0.2, 0.4), pick([2, 3]), pick(['#ffffff', o.stars[0], o.glow]));
+          });
+        }
+        if (o.snow) {                                          // płatki śniegu opadające wokół postaci
+          X.rate('snow', o.snow, () => {
+            const H = X.H;
+            const sx = rand(-1, 1), side = Math.abs(sx) < 0.45 ? 0.45 * Math.sign(sx || 1) : sx;   // nie na twarzy
+            X.emit(T_FLAKE, H.camX + H.cx + side * 26, H.camY + rand(H.headY - 18, H.feetY - 6), rand(-4, 4), rand(10, 18), rand(0.9, 1.5), pick([1, 2, 2]), pick(['#ffffff', '#ffffff', '#dcf6ff']));
+          });
+        }
+      }
+    };
+  }
+
+  /** Lodowe odłamki krążące wokół postaci na wysokości pasa (tylna połowa za postacią). */
+  function drawOrbit(ctx, X, st, back) {
+    const H = X.H, n = 5, a0 = st.orbitA || 0;
+    const rx = H.rx + 5, ry = Math.max(3, Math.round(rx / 3));
+    const cy = Math.round(H.headY + (H.feetY - H.headY) * 0.55);
+    for (let i = 0; i < n; i++) {
+      const a = a0 + i * TAU / n;
+      const s = Math.sin(a);
+      if (back ? s >= 0 : s < 0) continue;
+      const x = H.cx + Math.round(Math.cos(a) * rx), y = cy + Math.round(s * ry) + Math.round(Math.sin(X.t * 2 + i) * 1.2);
+      drawCrystal(ctx, x, y, back);
+      if (!back && hash2(i, (X.t * 5) | 0) < 0.15) px(ctx, x + 2, y - 3, '#ffffff');   // błysk
+    }
+  }
+
+  const FIRE_VARIANTS = [
+    makeFire({
+      id: 'fire', name: 'Ogień: Płomienie',
+      core: '#fffbe0', band: ['#ffe45a', '#ffbe32', '#ff8a1e', '#e8501a'], haze: ['#b03418', '#8a2614', '#6a1c10'],
+      ramp: ['#d8400f', '#ff7418', '#ffae2a', '#ffe45a', '#fffbe0'], embers: 'fire',
+      sparks: ['#fff4c0', '#ffe080', '#ffffff'],
+      ring: { fill: ['#ffb02a', '#ff7a1a', '#c03412'], line: '#ffd860', line2: '#fff2b0', pulse: '#ffc850' }
+    }),
+    makeFire({
+      id: 'hellfire', name: 'Ogień: Piekielny',
+      core: '#ffd8a8', band: ['#ff7a30', '#e8381a', '#b01810', '#6a0a0a'], haze: ['#5a0a0a', '#3a0606', '#220404'], hazeDense: 0.7,
+      ramp: ['#4a0606', '#9a1410', '#e0301a', '#ff7a2a', '#ffd8a8'], embers: 'hell', thick: 3.4,
+      tongues: { big: 4, small: 3, h: [14, 21], w: [2.4, 3.6] },
+      sparks: ['#ff8a40', '#ffc890'], smoke: ['#2a0808', '#3a0c0c', '#160404'],
+      ring: { fill: ['#e0301a', '#8a1410', '#2a0606'], line: '#ff6a2a', line2: '#ffc890', pulse: '#c02810' }
+    }),
+    makeFire({
+      id: 'bluefire', name: 'Ogień: Niebieski płomień',
+      core: '#ffffff', band: ['#c8f4ff', '#7fd8ff', '#3a9cff', '#2a5ae0'], haze: ['#2440b0', '#1a3090', '#122266'],
+      ramp: ['#1e3aa0', '#2f7cf0', '#5cc8ff', '#bff0ff', '#ffffff'], embers: 'blue',
+      sparks: ['#ffffff', '#bff0ff', '#7fd8ff'],
+      ring: { fill: ['#7fd8ff', '#3a9cff', '#1e3aa0'], line: '#c8f4ff', line2: '#ffffff', pulse: '#5cc8ff' }
+    }),
+    makeFire({
+      id: 'goldfire', name: 'Ogień: Złoty żar',
+      core: '#ffffff', band: ['#fff4b0', '#ffe070', '#ffc840', '#e8a020'], haze: ['#c08a20', '#8a6018', '#5a4010'], hazeDense: 0.4, thick: 2.6,
+      ramp: ['#c87a10', '#ffb020', '#ffd860', '#fff2b0', '#ffffff'], embers: 'gold',
+      tongues: { big: 3, small: 2, h: [9, 13], w: [2, 3] }, emberRate: 14, sparkRate: 9,
+      sparks: ['#ffffff', '#fff4b0', '#ffe070'], stars: ['#fff4b0', '#ffd860', '#ffffff'],
+      ring: { fill: ['#ffe070', '#ffc840', '#c08a20'], line: '#fff4b0', line2: '#ffffff', pulse: '#ffd860' }
+    })
+  ];
+
+  const ICE_SHARDS = ['#4aa0e0', '#a8ecff', '#ffffff', '#c8f4ff'];
+  const ICE_VARIANTS = [
+    makeIce({
+      id: 'storm', name: 'Lód: Burza z piorunami',
+      pal: ['#ffffff', '#dcfbff', '#9eeaff', '#6fd0ff', '#48b0f0', '#4aa8e8'], glow: '#6cc8ff', outer: '#2f6fe0',
+      lightning: true, shards: { n: 7, h: [5, 10] }, shardColors: ICE_SHARDS, arcs: true, crawl: 2, frost: 0.32,
+      stars: ['#c8f4ff', '#9fe6ff'], ring: { line: '#f0fcff', frost: '#a8e4f8' }
+    }),
+    makeIce({
+      id: 'frost', name: 'Lód: Mróz i śnieg',
+      pal: ['#ffffff', '#eefcff', '#c4f0ff', '#8ad4f4', '#6cb8e8', '#9cd4f0'], glow: '#bfeeff', calm: true, crackle: 0.02, mist: 0.6, halo: 7,
+      shards: { n: 9, h: [7, 13] }, shardColors: ['#3c86c8', '#c8f4ff', '#ffffff', '#e8fbff'], frost: 0.45, snow: 18,
+      stars: ['#ffffff', '#dcf6ff'], starRate: 3, ring: { line: '#ffffff', frost: '#c8eefc' }
+    }),
+    makeIce({
+      id: 'volt', name: 'Lód: Wyładowania',
+      pal: ['#ffffff', '#ece0ff', '#b896ff', '#8a64ff', '#5a7cff', '#5a4ae8'], glow: '#a080ff', outer: '#4a30c0', crackle: 0.05,
+      arcs: true, crawl: 4, zaps: true,
+      stars: ['#e0d0ff', '#a8c0ff'], ring: { line: '#e8deff' }
+    }),
+    makeIce({
+      id: 'iceshards', name: 'Lód: Lodowe odłamki',
+      pal: ['#ffffff', '#dcfbff', '#9eeaff', '#6fd0ff', '#48b0f0', '#4aa8e8'], glow: '#6cc8ff', calm: true, crackle: 0.01,
+      orbit: { speed: 1.8 }, frost: 0.3, shards: { n: 5, h: [4, 7] }, shardColors: ICE_SHARDS, snow: 4,
+      stars: ['#c8f4ff', '#ffffff'], ring: { line: '#f0fcff', frost: '#a8e4f8' }
+    })
+  ];
   // Tęcza: poziomy jasności dla warstw obrysu
   const RB = [hueTable(100, 82, 255), hueTable(100, 64, 255), hueTable(95, 54, 245), hueTable(90, 50, 215)];
 
@@ -687,279 +1111,8 @@
         });
       }
     },
-    {
-      id: 'fire',
-      name: 'Ogień',
-      fallback: ['#fff4b0', '#ff9a20'],
-      prep(F) {
-        const Wd = Sil.W, Hd = Sil.H;
-        if (!F.colN || F.colN.length !== Wd) F.colN = new Float32Array(Wd);
-        if (!F.rowN || F.rowN.length !== Hd) F.rowN = new Float32Array(Hd);
-        // migotanie krawędzi: szum liczony raz na wiersz i raz na kolumnę (nie na każdy piksel)
-        for (let x = 0; x < Wd; x++) F.colN[x] = noise2(x * 0.55 + 2.7, F.t * 3.3);
-        for (let y = 0; y < Hd; y++) F.rowN[y] = noise2(y * 0.45 + F.t * 8, 5.1);
-        F.feetRow = Sil.bbox.maxY + Sil.P;
-        F.heat = (F.t * 10) | 0;                               // przesuw żaru w górę (1 px / 0,1 s)
-      },
-      shade(d, x, y, F, v) {
-        let lim = 3.1 + 1.1 * F.rowN[y] + 0.8 * F.colN[x];
-        const low = y > F.feetRow - 1;
-        if (low) lim = Math.min(lim, 2);
-        if (d <= 1.01) return Fp.core;
-        if (d <= lim) {
-          const r = d / lim;
-          return r <= 0.5 ? Fp.yel : r <= 0.72 ? Fp.amb : r <= 0.88 ? Fp.ora : Fp.red;
-        }
-        if (low) return null;
-        const hz = d - lim;                                    // żar i drgające powietrze wokół
-        if (hz <= 1.5) return chk(x, y, 0) ? Fp.dark : null;
-        const n = hash2(x, y + F.heat);
-        if (hz <= 4) return chk(x, y, 0) && n < 0.55 ? Fp.dark2 : null;
-        if (hz <= 7) return chk(x, y, 0) && n < 0.22 ? Fp.dark3 : null;
-        return null;
-      },
-      tick(X, st) {
-        if (!st.tongues) st.tongues = [];
-        const T = st.tongues;
-        for (let i = T.length - 1; i >= 0; i--) { T[i].age += X.dt; if (T[i].age >= T[i].life) T.splice(i, 1); }
-        let big = 0, small = 0;
-        for (const tg of T) { if (tg.small) small++; else big++; }
-        const top = Sil.topEdge || [], side = Sil.sideEdge || [];
-        while (big < 4 && top.length) {                        // języki nad głową i barkami, rozłożone na szerokość
-          let i = 0, best = -1;
-          for (let tries = 0; tries < 6; tries++) {
-            const j = ((Math.random() * top.length / 2) | 0) * 2;
-            let dmin = 99;
-            for (const tg of T) if (!tg.small) dmin = Math.min(dmin, Math.abs(tg.sx - top[j]));
-            if (dmin > best) { best = dmin; i = j; }
-          }
-          T.push({ sx: top[i], sy: top[i + 1], age: -rand(0, 0.12), life: rand(0.4, 0.7), h: rand(13, 19), w: rand(2.4, 3.6), ph: rand(0, TAU), lean: rand(-0.5, 0.5), small: false });
-          big++;
-        }
-        while (small < 3 && side.length) {                     // mniejsze, z boków, odchylone na zewnątrz
-          const i = ((Math.random() * side.length / 2) | 0) * 2;
-          const out = side[i] < Sil.fw / 2 ? -1 : 1;
-          T.push({ sx: side[i] + out, sy: side[i + 1], age: -rand(0, 0.2), life: rand(0.3, 0.5), h: rand(5, 9), w: rand(1.4, 2.2), ph: rand(0, TAU), lean: out * rand(0.4, 0.9), small: true });
-          small++;
-        }
-      },
-      under(ctx, X, st) { if (st.tongues) for (const tg of st.tongues) drawTongue(ctx, X, tg); },
-      ground(ctx, X, st) {
-        const H = X.H, e = ellipse(H.rx, H.ry), t = X.t;
-        for (let i = 0; i < e.fn; i++) {                      // żar: ditherowane wypełnienie
-          const x = e.fx[i], y = e.fy[i];
-          if (!chk(x, y, 0)) continue;
-          const v = noise2(x * 0.35 + t * 1.5, y * 0.6 - t * 2);
-          px(ctx, H.cx + x, H.feetY + y, v > 0.55 ? '#ffb02a' : (v > 0.3 ? '#ff7a1a' : '#c03412'));
-        }
-        for (let i = 0; i < e.n; i++) px(ctx, H.cx + e.xs[i], H.feetY + e.ys[i], (i % 5 === 0) ? '#fff2b0' : '#ffd860');
-        // rozchodzący się drugi pierścień (puls)
-        const k = (t % 1.1) / 1.1;
-        const rx = H.rx + Math.round(k * 7), ry = Math.max(2, Math.round(rx / 3));
-        const e2 = ellipse(rx, ry);
-        for (let i = 0; i < e2.n; i++) {
-          if (hash2(i, (t / 1.1) | 0) < k) continue;
-          px(ctx, H.cx + e2.xs[i], H.feetY + e2.ys[i], '#ffc850');
-        }
-      },
-      spawn(X) {
-        X.rate('spark', 6, () => {
-          const p = X.edge();
-          X.emit(T_STREAK, p[0] + rand(-2, 2), p[1] - rand(2, 6), rand(-4, 4), rand(-40, -24), rand(0.35, 0.65), pick([2, 3]), pick(['#fff4c0', '#ffe080', '#ffffff']));
-        });
-        X.rate('ember', 8, () => {
-          const p = X.edge();
-          X.emit(T_EMBER, p[0] + rand(-3, 3), p[1] - rand(0, 4), rand(-7, 7), rand(-30, -14), rand(0.6, 1.1), 1);
-        });
-      }
-    },
-    {
-      id: 'storm',
-      name: 'Lód / Elektryczność',
-      fallback: ['#ffffff', '#60c0ff'],
-      prep(F) {
-        F.halo = 6.0 + 0.7 * Math.sin(F.t * TAU / 1.3);
-        F.ph = ((F.t * 7) | 0) & 1;                           // elektryczne migotanie ditheringu
-        F.seed = (F.t * 20) | 0;
-      },
-      shade(d, x, y, F) {
-        if (d <= 1.01) return Sp.core;
-        if (d > 1.5 && d <= F.halo && hash2(x * 31 + F.seed, y * 17) < 0.03) return Sp.white;   // trzaski
-        if (d <= 2.01) return Sp.ice;
-        if (d <= 3.01) return Sp.cyan;
-        if (d <= 4.3) return chk(x, y, F.ph) ? Sp.c1 : Sp.c2;
-        if (d <= F.halo) return chk(x, y, F.ph) && hash2(x, y) < 0.7 ? Sp.c3 : null;
-        return null;
-      },
-      ground(ctx, X) {
-        const H = X.H, e = ellipse(H.rx, H.ry), off = (X.t * 8) | 0, gl = (X.t * 6) | 0;
-        for (let i = 0; i < e.fn; i++) {                      // szron: rzadkie jasne piksele + migoczące błyski
-          const x = e.fx[i], y = e.fy[i];
-          if (!chk(x, y, 0)) continue;
-          if (hash2(x + 40, y * 3 + gl) < 0.05) px(ctx, H.cx + x, H.feetY + y, '#ffffff');
-          else if (hash2(x * 5, y * 7) < 0.32) px(ctx, H.cx + x, H.feetY + y, '#a8e4f8');
-        }
-        for (let i = 0; i < e.n; i++) {
-          if ((i + off) % 3 === 2) continue;
-          px(ctx, H.cx + e.xs[i], H.feetY + e.ys[i], '#f0fcff');
-        }
-      },
-      tick(X, st) {
-        if (st.next === undefined) { st.next = X.t + rand(1.2, 2.5); st.cloudFlash = 0; }
-        if (!st.strike && X.t >= st.next) {
-          st.strike = { t0: X.t, dur: rand(0.16, 0.24), pix: null, regen: 0 };
-          st.shock = { t0: X.t };
-          st.next = X.t + rand(3, 6);
-          st.cloudFlash = 1;
-          if (S.particles) {
-            for (let i = 0; i < 8; i++) {
-              const f = X.feet();
-              X.emit(T_STREAK, f[0], f[1] - rand(0, 2), rand(-25, 25), rand(-30, -10), rand(0.2, 0.4), 2, pick(['#ffffff', '#9fe6ff']));
-            }
-          }
-        }
-        if (st.strike && X.t - st.strike.t0 > st.strike.dur) st.strike = null;
-        if (st.shock && X.t - st.shock.t0 > 0.6) st.shock = null;
-        st.cloudFlash = Math.max(0, st.cloudFlash - X.dt * 5);
-        const H = X.H;
-        // kryształy lodu przy stopach (przeliczane, gdy zmieni się szerokość pierścienia)
-        if (!st.shards || st.shardRx !== H.rx) {
-          st.shardRx = H.rx; st.shards = [];
-          const n = 7;
-          for (let i = 0; i < n; i++) {
-            const u = (i / (n - 1)) * 2 - 1;
-            st.shards.push({ dx: Math.round(u * H.rx * 0.95 + rand(-1, 1)), dy: Math.round(rand(-2, 2)),
-              h: Math.max(3, Math.round(rand(5, 10) * (1 - Math.abs(u) * 0.35))), lean: u * rand(0.15, 0.5), ph: rand(0, TAU) });
-          }
-        }
-        // łuki elektryczne po ziemi: krótko widoczne, z przerwami, z iglicami
-        if (!st.arcs || X.t >= st.arcs.until) {
-          const on = !st.arcs || !st.arcs.on;
-          st.arcs = { on, until: X.t + (on ? rand(0.06, 0.12) : rand(0.04, 0.2)), pix: [] };
-          if (on) {
-            const n = 2 + (Math.random() * 2 | 0);
-            for (let i = 0; i < n; i++) {
-              const s = Math.random() < 0.5 ? -1 : 1;
-              const arc = boltPixels(s * 2, rand(-1, 1), s * rand(H.rx * 0.5, H.rx * 1.25), rand(-2, 2), 4, 3, true);
-              const spikes = [];
-              for (let j = 0; j < arc.length; j += 2) if (Math.random() < 0.15) spikes.push(arc[j], arc[j + 1] - 1, arc[j], arc[j + 1] - 2);
-              st.arcs.pix.push(arc.concat(spikes));
-            }
-          }
-        }
-        // trzaski skaczące po krawędzi sylwetki
-        if (!st.crawl || X.t >= st.crawl.until) {
-          st.crawl = { until: X.t + rand(0.05, 0.1), arcs: [] };
-          const n = Math.random() * 3 | 0, e = Sil.edge;
-          for (let i = 0; i < n && e.length; i++) {
-            const j = ((Math.random() * e.length / 2) | 0) * 2;
-            let dx = e[j] - Sil.fw / 2, dy = e[j + 1] - Sil.fh * 0.55;
-            const len = Math.hypot(dx, dy) || 1, L = rand(4, 8);
-            st.crawl.arcs.push({ x: e[j], y: e[j + 1], pix: boltPixels(0, 0, dx / len * L, dy / len * L, 3, 2, false) });
-          }
-        }
-        if (S.particles && Math.random() < X.dt * 1.6) {       // kropla z chmurki
-          const H = X.H;
-          X.emit(T_STREAK, H.camX + H.cx + rand(-9, 9), H.camY + H.headY - 6, 0, rand(60, 80), rand(0.22, 0.32), 3, '#d8f4ff');
-        }
-      },
-      under(ctx, X, st) {
-        const H = X.H;
-        if (st.shards) for (const s of st.shards) if (s.dy < 0) drawShard(ctx, X, s);
-        if (!st.shock) return;
-        for (const lag of [0, 0.12]) {                         // podwójna fala uderzeniowa
-          const k = (X.t - st.shock.t0 - lag) / 0.48;
-          if (k < 0 || k >= 1) continue;
-          const rx = Math.round(H.rx + k * H.rx * 1.4), ry = Math.max(2, Math.round(rx / 3));
-          const e = ellipse(rx, ry);
-          for (let i = 0; i < e.n; i++) {
-            if (hash2(i, 77 + lag * 100) < k * 0.9) continue;
-            px(ctx, H.cx + e.xs[i], H.feetY + e.ys[i], lag ? '#9fe6ff' : '#ffffff');
-          }
-        }
-      },
-      over(ctx, X, st) {
-        const H = X.H, t = X.t;
-        if (st.shards) for (const s of st.shards) if (s.dy >= 0) drawShard(ctx, X, s);
-        // łuki po ziemi
-        if (st.arcs && st.arcs.on) {
-          for (const arc of st.arcs.pix) {
-            for (let i = 0; i < arc.length; i += 2) {
-              const x = H.cx + arc[i], y = H.feetY + arc[i + 1];
-              if (chk(x, y, 0)) px(ctx, x, y - 1, '#7fdcff');
-              px(ctx, x, y, '#ffffff');
-            }
-          }
-        }
-        // trzaski na krawędzi
-        if (st.crawl) {
-          for (const a of st.crawl.arcs) {
-            const ox = H.x + Math.round(a.x), oy = H.y + Math.round(a.y);
-            for (let i = 0; i < a.pix.length; i += 2) {
-              const x = ox + a.pix[i], y = oy + a.pix[i + 1];
-              if (chk(x, y, 1)) px(ctx, x + 1, y, '#6cc8ff');
-              px(ctx, x, y, '#ffffff');
-            }
-          }
-        }
-        // chmurka: ditherowana, ciemnoniebieska, z jaśniejszym wierzchem
-        const cx = H.cx, cy = H.headY - 8 + Math.round(Math.sin(t * 1.5));
-        const fl = Math.max(st.cloudFlash, st.strike ? 0.6 : 0);
-        const bump = (dx, c, w, hgt) => hgt * Math.exp(-((dx - c) * (dx - c)) / (2 * w * w));
-        for (let dx = -14; dx <= 14; dx++) {
-          const ax = Math.abs(dx);
-          // trzy „garby” chmurki, lekko falujące
-          const hgt = bump(dx, -7, 3.2, 4) + bump(dx, 0, 3.8, 6) + bump(dx, 7, 3.2, 4.5) + 0.6 * Math.sin(t * 1.3 + dx * 0.5);
-          const top = -Math.round(hgt);
-          const bot = ax > 11 ? 0 : 1;
-          if (top > bot) continue;
-          for (let dy = top; dy <= bot; dy++) {
-            const x = cx + dx, y = cy + dy;
-            const inner = dy > top && dy < bot && ax < 11;
-            if (!inner && !chk(x, y, 0)) continue;                 // brzegi tylko w ditheringu
-            let c;
-            if (dy === top) c = fl > 0.3 ? '#e8f8ff' : '#5f7fe4';
-            else if (dy === top + 1) c = fl > 0.3 ? '#bfe6ff' : (chk(x, y, 0) ? '#3a58b4' : '#2a3f8c');
-            else c = chk(x, y, 0) ? (fl > 0.3 ? '#a8dcff' : '#26398a') : (fl > 0.3 ? '#6aa8f0' : '#18214f');
-            px(ctx, x, y, c);
-          }
-        }
-        // piorun z chmurki w postać
-        if (st.strike) {
-          const s = st.strike;
-          if (!s.pix || t >= s.regen) {
-            const targetY = Math.round((H.headY + (H.feetY - H.headY) * 0.35) - (cy + 2));
-            s.pix = boltPixels(0, 0, rand(-2, 2), targetY, 10, 4, false);
-            const m = 2 * ((s.pix.length / 4) | 0);
-            s.branch = boltPixels(s.pix[m], s.pix[m + 1], s.pix[m] + rand(-8, 8), s.pix[m + 1] + rand(4, 8), 4, 2, false);
-            s.regen = t + 0.06;
-          }
-          const ox = cx, oy = cy + 2;
-          for (const arr of [s.pix, s.branch]) {
-            for (let i = 0; i < arr.length; i += 2) {           // poświata: cyjan obok, rzadki niebieski dalej
-              const x = ox + arr[i], y = oy + arr[i + 1];
-              px(ctx, x - 1, y, '#6cc8ff'); px(ctx, x + 1, y, '#6cc8ff');
-              if (chk(x, y, 0)) { px(ctx, x - 2, y, '#2f6fe0'); px(ctx, x + 2, y, '#2f6fe0'); }
-            }
-            for (let i = 0; i < arr.length; i += 2) px(ctx, ox + arr[i], oy + arr[i + 1], '#ffffff');
-          }
-        }
-      },
-      spawn(X) {
-        X.rate('star', 4, () => {
-          const p = Math.random() < 0.6 ? X.body() : X.edge();
-          X.emit(T_STAR8, p[0] + rand(-2, 2), p[1] + rand(-2, 2), 0, rand(-5, -1), rand(0.45, 0.8), pick([3, 3, 4]), pick(['#c8f4ff', '#9fe6ff']));
-        });
-        X.rate('x', 3, () => {
-          const p = Math.random() < 0.5 ? X.body() : X.edge();
-          X.emit(T_XSTAR, p[0] + rand(-3, 3), p[1] + rand(-3, 3), 0, rand(-4, -1), rand(0.4, 0.7), 1, '#d8f4ff');
-        });
-        X.rate('spark', 7, () => {
-          const f = X.feet();
-          X.emit(T_STREAK, f[0], f[1] - rand(0, 3), rand(-6, 6), rand(-22, -10), rand(0.2, 0.4), pick([2, 3]), pick(['#ffffff', '#bff4ff', '#7fdcff']));
-        });
-      }
-    }
+    ...FIRE_VARIANTS,
+    ...ICE_VARIANTS
   ];
   const auraById = (id) => AURAS.find((a) => a.id === id) || null;
 
