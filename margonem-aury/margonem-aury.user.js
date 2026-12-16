@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         Margonem – Aury postaci
 // @namespace    https://github.com/Harkryn/Dodatki
-// @version      2.3.0
-// @description  Kosmetyczne aury pixel-art wokół Twojej postaci w nowym interfejsie (NI): warstwowy obrys dopasowany do sprite'a z ditheringiem, pierścień pod stopami, iskierki, ogień, burza z piorunami, tęcza i ślad cienia. Tylko po stronie klienta – nic nie wysyła i niczego nie zmienia w logice gry.
+// @version      2.4.0
+// @description  Kosmetyczne aury pixel-art wokół Twojej postaci w nowym interfejsie (NI): 17 aur (magia, ogień, lód, żywioły) i ślad cienia. Ustawienia we wspólnym oknie „Dodatki” (przycisk-widżet na pasku gry). Tylko po stronie klienta – niczego nie zmienia w logice gry.
 // @author       Harkryn
 // @match        https://*.margonem.pl/*
 // @match        https://*.margonem.com/*
 // @run-at       document-idle
 // @grant        none
+// @require      https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-centrum/centrum-dodatkow.js?v=1
 // @downloadURL  https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-aury/margonem-aury.user.js
 // @updateURL    https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-aury/margonem-aury.user.js
 // ==/UserScript==
@@ -35,7 +36,7 @@
 
   const W = window;
   if (W.__mgaAury) return;                    // druga kopia skryptu – nic nie rób
-  const VERSION = '2.3.0';
+  const VERSION = '2.4.0';
   const LOG = '[Aury]';
   const STORE_KEY = 'mga-settings-v1';
   const TAU = Math.PI * 2;
@@ -44,20 +45,19 @@
    * 1. USTAWIENIA (localStorage)
    * ===================================================================== */
   const DEFAULTS = {
-    aura: 'arcane',        // id aury albo 'off'
+    enabled: true,         // włącznik dodatku (okno „Dodatki”)
+    aura: 'arcane',        // id aury
     intensity: 1,          // 0.2 – 1
     particles: true,
     ring: true,
-    trail: false,
-    panelOpen: true,
-    panelHidden: false,
-    panelX: null,
-    panelY: null
+    trail: false
   };
 
   function loadSettings() {
     let s = {};
     try { s = JSON.parse(localStorage.getItem(STORE_KEY) || '{}') || {}; } catch (e) { s = {}; }
+    if (s.aura === 'off') { s.enabled = false; s.aura = DEFAULTS.aura; }   // dawne „wyłączone” → włącznik
+    ['panelOpen', 'panelHidden', 'panelX', 'panelY'].forEach((k) => delete s[k]);   // stary własny panel
     return Object.assign({}, DEFAULTS, s);
   }
   const S = loadSettings();
@@ -1513,7 +1513,7 @@
     R.active = false;
     if (R.disabled) return false;
     const aura = auraById(S.aura);
-    if (!aura) { if (Particles.count()) Particles.clear(); return false; }
+    if (!aura || !S.enabled) { if (Particles.count()) Particles.clear(); return false; }
 
     const E = W.Engine, h = E && E.hero;
     if (!h || !h.imgLoaded || !(h.fw > 0) || !(h.fh > 0) || !E.map || !E.map.offset) return false;
@@ -1725,135 +1725,61 @@
   }
 
   /* =====================================================================
-   * 8. UI: panel + skrót klawiszowy
+   * 8. UI: ustawienia w Centrum dodatków (wspólny przycisk-widżet „Dodatki”) + skrót klawiszowy
    * ===================================================================== */
-  const UI = (() => {
-    let root = null, sel, rng, rngVal, statusEl, minBtn;
-    const chks = {};
+  let statusMsg = '';
+  const UI = {
+    status(msg) { statusMsg = msg || ''; UI.sync(); },
+    sync() { const h = W.MargonemDodatki; if (h && h.refresh) h.refresh(); }
+  };
 
-    const CSS = `
-#mga-panel{position:fixed;z-index:2147483000;width:290px;font:12px/1.35 Arial,Helvetica,sans-serif;color:#e4dbe9;
-  background:rgba(14,10,20,.93);border:1px solid #4d3a63;border-radius:4px;box-shadow:0 0 0 1px #000,0 4px 18px rgba(0,0,0,.6),0 0 10px rgba(150,80,220,.18);user-select:none}
-#mga-panel.mga-hidden{display:none}
-#mga-panel .mga-head{display:flex;align-items:center;gap:4px;padding:4px 6px;cursor:move;border-bottom:1px solid #2e2340;
-  background:linear-gradient(180deg,#261a36,#160f20);border-radius:4px 4px 0 0}
-#mga-panel .mga-title{flex:1;font-weight:bold;letter-spacing:.04em;color:#e9c8ff;text-shadow:0 0 6px rgba(200,110,255,.5)}
-#mga-panel .mga-btn{width:18px;height:18px;padding:0;border:1px solid #4d3a63;border-radius:3px;background:#1c1428;color:#d9c6ea;cursor:pointer;font:bold 12px/16px Arial}
-#mga-panel .mga-btn:hover{border-color:#a070d8;color:#fff}
-#mga-panel .mga-body{padding:6px 8px 7px;display:flex;flex-direction:column;gap:5px}
-#mga-panel.mga-min .mga-body{display:none}
-#mga-panel .mga-row{display:flex;align-items:center;gap:6px}
-#mga-panel .mga-row>span:first-child{width:76px;flex:none;color:#bfaed0}
-#mga-panel select{flex:1;min-width:0;background:#0d0913;color:#eee;border:1px solid #4d3a63;border-radius:3px;padding:2px;font:12px Arial}
-#mga-panel input[type=range]{flex:1;min-width:0;accent-color:#b45cff}
-#mga-panel .mga-val{width:30px;text-align:right;color:#bfaed0}
-#mga-panel .mga-chk{display:flex;align-items:center;gap:6px;cursor:pointer}
-#mga-panel input[type=checkbox]{accent-color:#b45cff;margin:0}
-#mga-panel .mga-hint{margin-top:2px;font-size:10.5px;color:#8a7a9c}
-#mga-panel .mga-status{font-size:10.5px;color:#ff9a9a}
-#mga-panel .mga-status:empty{display:none}`;
+  function renderSettings(box) {
+    const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
-    function clampPos() {
-      if (!root) return;
-      const w = root.offsetWidth || 290, h = root.offsetHeight || 30;
-      const x = clamp(S.panelX == null ? 12 : S.panelX, 0, Math.max(0, W.innerWidth - w));
-      const y = clamp(S.panelY == null ? 140 : S.panelY, 0, Math.max(0, W.innerHeight - h));
-      root.style.left = x + 'px';
-      root.style.top = y + 'px';
-    }
+    const fSel = mk('label', 'mgd-field');
+    fSel.appendChild(mk('span', null, 'Aura'));
+    const sel = mk('select');
+    const groups = {};                                      // grupy w liście: Magia, Ogień, Lód i błyskawice, Żywioły
+    AURAS.forEach((a) => {
+      const g = a.group || 'Inne';
+      if (!groups[g]) { groups[g] = document.createElement('optgroup'); groups[g].label = g; sel.appendChild(groups[g]); }
+      const o = mk('option', null, a.name); o.value = a.id;
+      groups[g].appendChild(o);
+    });
+    sel.value = auraById(S.aura) ? S.aura : AURAS[0].id;
+    sel.addEventListener('change', () => { S.aura = sel.value; S.enabled = true; saveSettings(); UI.sync(); });
+    fSel.appendChild(sel);
 
-    function sync() {
-      if (!root) return;
-      sel.value = auraById(S.aura) ? S.aura : 'off';
-      rng.value = String(Math.round(clamp(+S.intensity || 1, 0.2, 1) * 100));
-      rngVal.textContent = rng.value + '%';
-      for (const k in chks) chks[k].checked = !!S[k];
-      root.classList.toggle('mga-min', !S.panelOpen);
-      root.classList.toggle('mga-hidden', !!S.panelHidden);
-      minBtn.textContent = S.panelOpen ? '–' : '+';
-    }
+    const fRng = mk('label', 'mgd-field');
+    fRng.appendChild(mk('span', null, 'Intensywność'));
+    const rng = mk('input'); rng.type = 'range'; rng.min = '20'; rng.max = '100'; rng.step = '5';
+    rng.value = String(Math.round(clamp(+S.intensity || 1, 0.2, 1) * 100));
+    const val = mk('span', 'mgd-val', rng.value + '%');
+    rng.addEventListener('input', () => { S.intensity = (+rng.value) / 100; val.textContent = rng.value + '%'; saveSettings(); });
+    fRng.append(rng, val);
 
-    function build() {
-      if (root || !document.body) return;
-      const style = document.createElement('style');
-      style.id = 'mga-style';
-      style.textContent = CSS;
-      document.head.appendChild(style);
+    box.append(fSel, fRng);
+    [['particles', 'Cząsteczki'], ['ring', 'Pierścień na ziemi'], ['trail', 'Ślad cienia przy ruchu']].forEach(([k, label]) => {
+      const c = mk('label', 'mgd-check');
+      const cb = mk('input'); cb.type = 'checkbox'; cb.checked = !!S[k];
+      cb.addEventListener('change', () => { S[k] = cb.checked; saveSettings(); });
+      c.append(cb, document.createTextNode(label));
+      box.appendChild(c);
+    });
+    box.appendChild(mk('div', 'mgd-note', 'Alt+A – następna aura · Alt+Shift+A – okno Dodatki'));
+    if (statusMsg) { const s = mk('div', 'mgd-note', statusMsg); s.style.color = '#ff9a9a'; box.appendChild(s); }
+  }
 
-      root = document.createElement('div');
-      root.id = 'mga-panel';
-      root.innerHTML =
-        '<div class="mga-head"><span class="mga-title">✦ Aury</span>' +
-        '<button type="button" class="mga-btn" data-act="min" title="Zwiń / rozwiń">–</button>' +
-        '<button type="button" class="mga-btn" data-act="hide" title="Ukryj panel (Alt+Shift+A przywraca)">×</button></div>' +
-        '<div class="mga-body">' +
-        '<label class="mga-row"><span>Aura</span><select class="mga-sel"></select></label>' +
-        '<label class="mga-row"><span>Intensywność</span><input type="range" min="20" max="100" step="5" class="mga-rng"><span class="mga-val"></span></label>' +
-        '<label class="mga-chk"><input type="checkbox" data-k="particles"> Cząsteczki</label>' +
-        '<label class="mga-chk"><input type="checkbox" data-k="ring"> Pierścień na ziemi</label>' +
-        '<label class="mga-chk"><input type="checkbox" data-k="trail"> Ślad cienia przy ruchu</label>' +
-        '<div class="mga-hint">Alt+A – następna aura · Alt+Shift+A – panel</div>' +
-        '<div class="mga-status"></div></div>';
-
-      sel = root.querySelector('.mga-sel');
-      rng = root.querySelector('.mga-rng');
-      rngVal = root.querySelector('.mga-val');
-      statusEl = root.querySelector('.mga-status');
-      minBtn = root.querySelector('[data-act="min"]');
-      root.querySelectorAll('input[type=checkbox]').forEach((c) => { chks[c.dataset.k] = c; });
-
-      const off = document.createElement('option');
-      off.value = 'off'; off.textContent = 'wyłączone';
-      sel.appendChild(off);
-      const groups = {};                                      // grupy w liście: Magia, Ogień, Lód i błyskawice, Żywioły
-      AURAS.forEach((a) => {
-        const gname = a.group || 'Inne';
-        if (!groups[gname]) { groups[gname] = document.createElement('optgroup'); groups[gname].label = gname; sel.appendChild(groups[gname]); }
-        const o = document.createElement('option');
-        o.value = a.id; o.textContent = a.name;
-        groups[gname].appendChild(o);
-      });
-
-      sel.addEventListener('change', () => { S.aura = sel.value; saveSettings(); });
-      rng.addEventListener('input', () => { S.intensity = (+rng.value) / 100; rngVal.textContent = rng.value + '%'; saveSettings(); });
-      for (const k in chks) chks[k].addEventListener('change', () => { S[k] = chks[k].checked; saveSettings(); });
-      minBtn.addEventListener('click', () => { S.panelOpen = !S.panelOpen; saveSettings(); sync(); clampPos(); });
-      root.querySelector('[data-act="hide"]').addEventListener('click', () => { S.panelHidden = true; saveSettings(); sync(); });
-
-      // Zdarzenia z panelu nie trafiają do gry (klawisze w select, kółko myszy = zoom mapy itp.).
-      ['keydown', 'keyup', 'keypress', 'mousedown', 'mouseup', 'click', 'dblclick', 'wheel', 'contextmenu', 'touchstart']
-        .forEach((t) => root.addEventListener(t, (e) => e.stopPropagation()));
-
-      // Przeciąganie za nagłówek.
-      const head = root.querySelector('.mga-head');
-      let drag = null;
-      head.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0 || e.target.closest('button')) return;
-        const r = root.getBoundingClientRect();
-        drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
-        try { head.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-        e.preventDefault();
-      });
-      head.addEventListener('pointermove', (e) => {
-        if (!drag) return;
-        S.panelX = e.clientX - drag.dx;
-        S.panelY = e.clientY - drag.dy;
-        clampPos();
-      });
-      const end = () => { if (drag) { drag = null; saveSettings(); } };
-      head.addEventListener('pointerup', end);
-      head.addEventListener('pointercancel', end);
-      W.addEventListener('resize', clampPos);
-
-      document.body.appendChild(root);
-      sync();
-      clampPos();
-    }
-
-    function status(msg) { if (statusEl) statusEl.textContent = msg || ''; }
-
-    return { build, sync, status, clampPos };
-  })();
+  function registerInHub() {
+    (W.MargonemDodatki = W.MargonemDodatki || { queue: [], register(d) { this.queue.push(d); } }).register({
+      id: 'aury', order: 20, icon: '✦',
+      name: 'Aury postaci',
+      description: 'Pixel-artowe aury wokół Twojej postaci (17 do wyboru).',
+      isEnabled: () => !!S.enabled,
+      setEnabled: (v) => { S.enabled = !!v; saveSettings(); if (!v) Particles.clear(); },
+      renderSettings
+    });
+  }
 
   function isTyping(el) {
     if (!el) return false;
@@ -1865,9 +1791,9 @@
   }
 
   function cycleAura() {
-    const ids = ['off'].concat(AURAS.map((a) => a.id));
-    const i = ids.indexOf(auraById(S.aura) ? S.aura : 'off');
-    S.aura = ids[(i + 1) % ids.length];
+    const ids = AURAS.map((a) => a.id);
+    if (!S.enabled) S.enabled = true;                       // wyłączony dodatek: Alt+A go włącza
+    else S.aura = ids[(ids.indexOf(S.aura) + 1) % ids.length];
     saveSettings();
     UI.sync();
   }
@@ -1880,14 +1806,8 @@
       if (isTyping(e.target) || isTyping(document.activeElement)) return;
       e.preventDefault();
       e.stopPropagation();
-      if (e.shiftKey) {
-        S.panelHidden = !S.panelHidden;
-        saveSettings();
-        UI.sync();
-        UI.clampPos();
-      } else {
-        cycleAura();
-      }
+      if (e.shiftKey) { if (W.MargonemDodatki && W.MargonemDodatki.toggle) W.MargonemDodatki.toggle(); }
+      else cycleAura();
     }, true);
   }
 
@@ -1901,7 +1821,7 @@
       uninstall();
       clearInterval(boot);
       if (keyHandler) W.removeEventListener('keydown', keyHandler, true);
-      ['mga-panel', 'mga-style'].forEach((id) => { const el = document.getElementById(id); if (el) el.remove(); });
+      if (W.MargonemDodatki && W.MargonemDodatki.unregister) W.MargonemDodatki.unregister('aury');
       delete W.__mgaAury;
     }
   };
@@ -1918,14 +1838,8 @@
         }
         install();
         bindKeys();
+        registerInHub();
         installed = true;
-      }
-      // Panel dopiero, gdy bohater jest w grze (nie na ekranie logowania).
-      const h = E && E.hero;
-      if (h && h.imgLoaded && h.fw > 0) {
-        UI.build();
-        clearInterval(boot);
-      } else if (Date.now() - started > 10 * 60000) {
         clearInterval(boot);
       }
     } catch (e) {

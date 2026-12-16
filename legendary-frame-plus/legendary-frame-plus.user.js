@@ -1,14 +1,15 @@
 // ==UserScript==
 // @name         Margonem — Legendary Frame Plus
 // @namespace    local.margonem.legendary-frame-plus
-// @version      2.40.0
-// @description  Ramka legendarnego lootu z efektami żywiołów, wybuchami i filtrem mapy.
+// @version      2.41.0
+// @description  Ramka legendarnego lootu z efektami żywiołów, wybuchami i filtrem mapy. Włączanie i ustawienia we wspólnym oknie „Dodatki” (przycisk-widżet na pasku gry).
 // @match        https://margonem.com/*
 // @match        https://*.margonem.com/*
 // @match        https://margonem.pl/*
 // @match        https://*.margonem.pl/*
 // @run-at       document-idle
 // @grant        none
+// @require      https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-centrum/centrum-dodatkow.js?v=1
 // @updateURL    https://raw.githubusercontent.com/Harkryn/Dodatki/main/legendary-frame-plus/legendary-frame-plus.user.js
 // @downloadURL  https://raw.githubusercontent.com/Harkryn/Dodatki/main/legendary-frame-plus/legendary-frame-plus.user.js
 // ==/UserScript==
@@ -20,6 +21,9 @@
 
   const STORAGE_KEY = 'margonem.legendaryFramePlus.config.v8';
   const LAUNCHER_POSITION_KEY = 'margonem.legendaryFramePlus.launcherPosition.v1';
+  const ENABLED_KEY = 'margonem.legendaryFramePlus.enabled.v1';   // włącznik w oknie „Dodatki”
+  let lfpEnabled = true;
+  try { lfpEnabled = localStorage.getItem(ENABLED_KEY) !== '0'; } catch (_) { /* storage may be unavailable */ }
   const LEGACY_STORAGE_KEYS = ['margonem.legendaryFramePlus.config.v7', 'margonem.legendaryFramePlus.config.v6', 'margonem.legendaryFramePlus.config.v5', 'margonem.legendaryFramePlus.config.v4', 'margonem.legendaryFramePlus.config.v3', 'margonem.legendaryFramePlus.config.v2'];
   const ROOT_ID = 'lfp-root';
   const STYLE_ID = 'lfp-page-style';
@@ -3867,7 +3871,8 @@
     if (testLootWindow && !testLootWindow.isConnected) testLootWindow = null;
     const detectedLoot = selectAll(draft.lootSelector);
     if (testLootWindow && visible(testLootWindow)) detectedLoot.push(testLootWindow);
-    const currentLoot = Array.from(new Set(detectedLoot)).filter(isLegendary);
+    // wyłączony w oknie „Dodatki”: brak legend = wszystkie efekty wygasają (podgląd testowy działa dalej)
+    const currentLoot = Array.from(new Set(detectedLoot)).filter((loot) => (lfpEnabled || loot === testLootWindow) && isLegendary(loot));
     const currentSet = new Set(currentLoot);
     for (const oldLoot of previousLoot) if (!currentSet.has(oldLoot)) lootConfettiSignatures.delete(oldLoot);
     for (const loot of currentLoot) {
@@ -3918,7 +3923,9 @@
   }
 
   function positionPanelNearLauncher() {
-    const launcherRect = launcher.getBoundingClientRect();
+    // przycisk dodatku jest teraz we wspólnym oknie „Dodatki” – panel otwiera się przy jego przycisku-widżecie
+    const hubRect = launcher.hidden && window.MargonemDodatki && window.MargonemDodatki.anchorRect && window.MargonemDodatki.anchorRect();
+    const launcherRect = hubRect || launcher.getBoundingClientRect();
     const panelRect = panel.getBoundingClientRect();
     const margin = 8;
     const maxLeft = Math.max(margin, window.innerWidth - panelRect.width - margin);
@@ -4190,9 +4197,25 @@
     if (event.key === 'Escape' && !panel.hidden) togglePanel(false);
   });
 
+  // Wspólne okno „Dodatki”: włącznik + przycisk otwierający ten panel. Własny pływający przycisk znika.
+  (window.MargonemDodatki = window.MargonemDodatki || { queue: [], register(d) { this.queue.push(d); } }).register({
+    id: 'legendary-frame-plus', order: 10, icon: '✦',
+    name: 'Legendary Frame Plus',
+    description: 'Ramka i efekty żywiołów, gdy w łupie jest legenda.',
+    isEnabled: () => lfpEnabled,
+    setEnabled: (on) => {
+      lfpEnabled = !!on;
+      try { localStorage.setItem(ENABLED_KEY, lfpEnabled ? '1' : '0'); } catch (_) { /* storage may be unavailable */ }
+      scan();
+      setStatus(lfpEnabled ? 'Nasłuchuję na widoczny loot' : 'Dodatek wyłączony w oknie „Dodatki”', lfpEnabled ? '' : 'error');
+    },
+    openSettings: () => togglePanel(true)
+  });
+  launcher.hidden = true;
+
   updatePageStyle();
   fillForm(config);
-  setStatus('Nasłuchuję na widoczny loot');
+  setStatus(lfpEnabled ? 'Nasłuchuję na widoczny loot' : 'Dodatek wyłączony w oknie „Dodatki”', lfpEnabled ? '' : 'error');
   scan();
   const observer = new MutationObserver(scheduleScan);
   observer.observe(document.body, { childList: true, subtree: true, characterData: true });

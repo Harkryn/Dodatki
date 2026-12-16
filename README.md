@@ -2,8 +2,10 @@
 
 Dodatki (userscripty) do gry Margonem. Do instalacji potrzebne jest rozszerzenie [Tampermonkey](https://www.tampermonkey.net/). Kliknij link przy dodatku, a Tampermonkey zaproponuje instalację.
 
+**Wspólne okno „Dodatki”.** Dodatki działające w grze (Legendary Frame Plus, Aury postaci) mają jedno wspólne okno: przycisk „Dodatki” z gwiazdką na pasku widżetów gry. W oknie każdy dodatek ma włącznik i swoje ustawienia. Przycisk przypinasz tak jak inne przyciski gry: prawy przycisk myszy na nim → **Edit** → przeciągnij w dowolne miejsce na paskach (gra zapamięta pozycję). Jeśli usuniesz go z paska (**Delete**), w lewym dolnym rogu zostaje mały przycisk zapasowy, a w oknie jest opcja „Przywróć na pasek”. Okno dołącza się samo do każdego dodatku (plik [centrum-dodatkow.js](margonem-centrum/centrum-dodatkow.js)), nie trzeba niczego instalować osobno.
+
 ### Margonem — Legendary Frame Plus
-Ramka i efekty żywiołów wokół ekranu, gdy wypadnie przedmiot legendarny.
+Ramka i efekty żywiołów wokół ekranu, gdy wypadnie przedmiot legendarny. Włącznik i ustawienia w oknie „Dodatki” (Alt+L otwiera ustawienia).
 
 [Zainstaluj](https://github.com/Harkryn/Dodatki/raw/main/legendary-frame-plus/legendary-frame-plus.user.js)
 
@@ -44,6 +46,6 @@ Pixel-artowe aury wokół Twojej postaci i ślad cienia przy chodzeniu, 17 do wy
 - **Lód i błyskawice:** burza (chmura i pioruny), mróz (śnieg i kryształy), elektryczność (fioletowe wyładowania), lodowe odłamki (krążące kryształy),
 - **Żywioły:** woda (bąbelki i kręgi), ziemia (krążące kamienie i pęknięcia), wiatr (wirujące podmuchy), natura (liście i kwiaty), trucizna (kwaśna zieleń i fioletowe opary), mrok (czarno-fioletowy dym), światło (aureola i promienie).
 
-Tylko wygląd, widoczne tylko u Ciebie. Panel w grze, Alt+A przełącza aurę.
+Tylko wygląd, widoczne tylko u Ciebie. Włącznik i ustawienia w oknie „Dodatki”. Alt+A przełącza aurę, Alt+Shift+A otwiera okno „Dodatki”.
 
 [Zainstaluj](https://github.com/Harkryn/Dodatki/raw/main/margonem-aury/margonem-aury.user.js)
