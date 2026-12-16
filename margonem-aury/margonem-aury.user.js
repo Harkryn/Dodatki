@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Margonem – Aury postaci
 // @namespace    https://github.com/Harkryn/Dodatki
-// @version      2.0.0
+// @version      2.1.0
 // @description  Kosmetyczne aury pixel-art wokół Twojej postaci w nowym interfejsie (NI): warstwowy obrys dopasowany do sprite'a z ditheringiem, pierścień pod stopami, iskierki, ogień, burza z piorunami, tęcza i ślad cienia. Tylko po stronie klienta – nic nie wysyła i niczego nie zmienia w logice gry.
 // @author       Harkryn
 // @match        https://*.margonem.pl/*
@@ -35,7 +35,7 @@
 
   const W = window;
   if (W.__mgaAury) return;                    // druga kopia skryptu – nic nie rób
-  const VERSION = '2.0.0';
+  const VERSION = '2.1.0';
   const LOG = '[Aury]';
   const STORE_KEY = 'mga-settings-v1';
   const TAU = Math.PI * 2;
@@ -272,6 +272,20 @@
       };
       st.edge = thin(edge, 96);
       st.body = thin(body, 96);
+      // Krawędź górna (nad pikselem pusto, górne 55% postaci) i boczna (środkowa część) – stąd rosną płomienie.
+      const topE = [], sideE = [];
+      const hgt = Math.max(1, maxY - minY);
+      for (let y = minY; y <= maxY; y++) {
+        for (let x = minX; x <= maxX; x++) {
+          const i = y * Wd + x;
+          if (!op[i]) continue;
+          const rel = (y - minY) / hgt;
+          if (!op[i - Wd] && rel < 0.3) topE.push(x - P, y - P);
+          else if ((!op[i - 1] || !op[i + 1]) && rel > 0.2 && rel < 0.8) sideE.push(x - P, y - P);
+        }
+      }
+      st.topEdge = thin(topE, 48);
+      st.sideEdge = thin(sideE, 48);
       if (maxX < 0) { st.bbox = { minX: 0, minY: 0, maxX: st.fw - 1, maxY: st.fh - 1 }; st.edge = [st.fw / 2, st.fh / 2]; st.body = st.edge; }
       else st.bbox = { minX: minX - P, minY: minY - P, maxX: maxX - P, maxY: maxY - P };
       if (!st.edge.length) st.edge = [st.fw / 2, st.fh / 2];
@@ -294,7 +308,7 @@
     }
 
     /** Wywoływane co klatkę; przelicza tylko, gdy zmieniła się klatka sprite'a. */
-    const FIELDS = ['candIdx', 'candD', 'candV', 'n', 'colTop', 'edge', 'body', 'bbox'];
+    const FIELDS = ['candIdx', 'candD', 'candV', 'n', 'colTop', 'edge', 'body', 'bbox', 'topEdge', 'sideEdge'];
     st.update = function (image, sx, sy, fw, fh) {
       const key = sx + '|' + sy + '|' + fw + '|' + fh;
       if (st.ready && image === lastImg && key === lastKey) return;
@@ -321,6 +335,8 @@
         st.bbox = { minX: fw * 0.2, minY: fh * 0.12, maxX: fw * 0.8, maxY: fh - 2 };
         st.edge = []; for (let i = 0; i < 32; i++) { const a = i / 32 * TAU; st.edge.push(fw / 2 + Math.cos(a) * fw * 0.3, fh * 0.56 + Math.sin(a) * fh * 0.42); }
         st.body = st.edge;
+        st.topEdge = [fw * 0.35, fh * 0.12, fw * 0.5, fh * 0.08, fw * 0.65, fh * 0.12];
+        st.sideEdge = [fw * 0.2, fh * 0.5, fw * 0.8, fh * 0.5];
         st.colTop = new Int16Array(st.W).fill(32767);
       }
       st.ready = true;
@@ -367,7 +383,7 @@
   /* =====================================================================
    * 4. CZĄSTECZKI (pula obiektów, limit 80, współrzędne świata w pikselach mapy, rysowane pikselami)
    * ===================================================================== */
-  const T_STAR = 1, T_XSTAR = 2, T_PIX = 3, T_TRI = 4, T_ORING = 5, T_STREAK = 6, T_SMOKE = 7, T_EMBER = 8;
+  const T_STAR = 1, T_XSTAR = 2, T_PIX = 3, T_TRI = 4, T_ORING = 5, T_STREAK = 6, T_SMOKE = 7, T_EMBER = 8, T_STAR8 = 9;
   const UNDER_L = 0, OVER_L = 1;
   const EMBER_COLORS = ['#fffbe0', '#fff2a0', '#ffd860', '#ffb030', '#ff8a20', '#e85a14', '#b03a10', '#7a2408'];
 
@@ -421,6 +437,18 @@
             for (let a = 1; a <= L; a++) {
               const c = a === L && L > 1 ? p.color : (a === 1 ? p.color : p.color);
               px(ctx, x + a, y, c); px(ctx, x - a, y, c); px(ctx, x, y + a, c); px(ctx, x, y - a, c);
+            }
+            break;
+          }
+          case T_STAR8: {                        // duża 8-ramienna gwiazdka: „+” z krótszym „x”
+            const L = Math.round(p.size * Math.sin(Math.PI * k));
+            px(ctx, x, y, '#ffffff');
+            for (let a = 1; a <= L; a++) {
+              const c = a === L ? p.color : '#ffffff';
+              px(ctx, x + a, y, c); px(ctx, x - a, y, c); px(ctx, x, y + a, c); px(ctx, x, y - a, c);
+            }
+            for (let a = 1; a <= (L >> 1); a++) {
+              px(ctx, x + a, y + a, '#8adcff'); px(ctx, x - a, y - a, '#8adcff'); px(ctx, x + a, y - a, '#8adcff'); px(ctx, x - a, y + a, '#8adcff');
             }
             break;
           }
@@ -497,14 +525,56 @@
   };
   // Ogień
   const Fp = {
-    core: rgba('#fff8c8'), yel: rgba('#ffd23a'), ora: rgba('#ff9a1e'), red: rgba('#e8561a'),
-    dark: rgba('#a8301a', 215), dark2: rgba('#6e1e10', 190)
+    core: rgba('#fffbe0'), yel: rgba('#ffe45a'), amb: rgba('#ffbe32'), ora: rgba('#ff8a1e'), red: rgba('#e8501a'),
+    dark: rgba('#b03418', 225), dark2: rgba('#8a2614', 190), dark3: rgba('#6a1c10', 150)
   };
-  // Burza
+  const FLAME_RAMP = ['#d8400f', '#ff7418', '#ffae2a', '#ffe45a', '#fffbe0'];
+  // Lód / elektryczność: jasne, lodowe kolory
   const Sp = {
-    core: rgba('#ffffff'), cyan: rgba('#aef2ff'), blue: rgba('#4aa8ff'), b1: rgba('#3a80ec', 235),
-    b2: rgba('#2452c0', 225), b3: rgba('#1f40a8', 200), white: rgba('#ffffff')
+    core: rgba('#ffffff'), ice: rgba('#dcfbff'), cyan: rgba('#9eeaff'), c1: rgba('#6fd0ff', 240),
+    c2: rgba('#48b0f0', 225), c3: rgba('#4aa8e8', 185), white: rgba('#ffffff')
   };
+
+  /** Język ognia w pikselach: szeroka podstawa, ostry, postrzępiony czubek, jasny środek. */
+  function drawTongue(ctx, X, tg) {
+    const k = tg.age / tg.life;
+    if (k < 0 || k >= 1) return;
+    const H = X.H;
+    const grow = k < 0.2 ? 0.55 + 0.45 * (k / 0.2) : 1 - 0.35 * ((k - 0.2) / 0.8);
+    const h = Math.max(2, Math.round(tg.h * grow));
+    const bx = H.x + Math.round(tg.sx), by = H.y + Math.round(tg.sy) + 2;
+    for (let r = 0; r < h; r++) {
+      const v = r / h;
+      const half = tg.w * Math.pow(1 - v, 0.75) * (v < 0.2 ? 0.75 + 1.25 * v : 1);
+      const off = Math.round(Math.sin(X.t * 10 + tg.ph + v * 3.5) * v * 1.5 + tg.lean * v * 3);
+      const hw = Math.floor(half + 0.35);
+      const y = by - r;
+      for (let dx = -hw; dx <= hw; dx++) {
+        const x = bx + off + dx;
+        if (v > 0.75 && !chk(x, y, 0)) continue;         // postrzępiony czubek
+        const e = Math.abs(dx) / (half + 0.6);
+        const heat = (1 - v * 0.7) * (1 - e * e);
+        px(ctx, x, y, FLAME_RAMP[heat > 0.62 ? 4 : heat > 0.45 ? 3 : heat > 0.28 ? 2 : heat > 0.12 ? 1 : 0]);
+      }
+    }
+  }
+
+  /** Kryształ lodu przy stopach: szpikulec 2 px → 1 px, oświetlona prawa strona, błysk na czubku. */
+  function drawShard(ctx, X, s) {
+    const H = X.H;
+    const h = s.h - (Math.sin(X.t * 1.2 + s.ph) > 0.6 ? 1 : 0);
+    const bx = H.cx + s.dx, by = H.feetY + s.dy;
+    for (let r = 0; r < h; r++) {
+      const x = bx + Math.round(s.lean * r), y = by - r;
+      if (r === 0) { px(ctx, x - 1, y, '#4aa0e0'); px(ctx, x, y, '#6cc4f4'); px(ctx, x + 1, y, '#4aa0e0'); continue; }
+      if (r < h * 0.45) { px(ctx, x, y, '#a8ecff'); px(ctx, x + 1, y, '#ffffff'); }
+      else px(ctx, x, y, r === h - 1 ? '#ffffff' : '#c8f4ff');
+    }
+    if (Math.sin(X.t * 3 + s.ph * 2) > 0.85) {           // błysk na czubku
+      const x = bx + Math.round(s.lean * (h - 1)), y = by - h;
+      px(ctx, x, y - 1, '#ffffff'); px(ctx, x - 1, y, '#bff4ff'); px(ctx, x + 1, y, '#bff4ff');
+    }
+  }
   // Tęcza: poziomy jasności dla warstw obrysu
   const RB = [hueTable(100, 82, 255), hueTable(100, 64, 255), hueTable(95, 54, 245), hueTable(90, 50, 215)];
 
@@ -623,29 +693,57 @@
       fallback: ['#fff4b0', '#ff9a20'],
       prep(F) {
         const Wd = Sil.W, Hd = Sil.H;
-        if (!F.tongue || F.tongue.length !== Wd) { F.tongue = new Float32Array(Wd); F.colN = new Float32Array(Wd); }
+        if (!F.colN || F.colN.length !== Wd) F.colN = new Float32Array(Wd);
         if (!F.rowN || F.rowN.length !== Hd) F.rowN = new Float32Array(Hd);
-        for (let x = 0; x < Wd; x++) {
-          const n = noise2(x * 0.42, F.t * 2.3), n2 = noise2(x * 0.9 + 7.3, F.t * 4.1);
-          F.tongue[x] = Math.max(0, n - 0.3) * 15 + n2 * 2.2;
-          F.colN[x] = noise2(x * 0.6 + 2.7, F.t * 3.3);
-        }
         // migotanie krawędzi: szum liczony raz na wiersz i raz na kolumnę (nie na każdy piksel)
-        for (let y = 0; y < Hd; y++) F.rowN[y] = noise2(y * 0.5 + F.t * 7, 5.1);
+        for (let x = 0; x < Wd; x++) F.colN[x] = noise2(x * 0.55 + 2.7, F.t * 3.3);
+        for (let y = 0; y < Hd; y++) F.rowN[y] = noise2(y * 0.45 + F.t * 8, 5.1);
         F.feetRow = Sil.bbox.maxY + Sil.P;
+        F.heat = (F.t * 10) | 0;                               // przesuw żaru w górę (1 px / 0,1 s)
       },
       shade(d, x, y, F, v) {
-        let lim = 2.4 + 0.8 * F.rowN[y] + 0.6 * F.colN[x];
-        if (v <= d * 1.35 + 1) lim += F.tongue[x];           // sylwetka tuż pod pikselem → język ognia
-        if (y > F.feetRow - 1) lim = Math.min(lim, 1.6);
-        if (d > lim + 1.2) return null;
+        let lim = 3.1 + 1.1 * F.rowN[y] + 0.8 * F.colN[x];
+        const low = y > F.feetRow - 1;
+        if (low) lim = Math.min(lim, 2);
         if (d <= 1.01) return Fp.core;
-        const r = d / lim;
-        if (r <= 0.55) return Fp.yel;
-        if (r <= 0.8) return Fp.ora;
-        if (r <= 1) return Fp.red;
-        return chk(x, y, 0) ? Fp.dark : null;
+        if (d <= lim) {
+          const r = d / lim;
+          return r <= 0.5 ? Fp.yel : r <= 0.72 ? Fp.amb : r <= 0.88 ? Fp.ora : Fp.red;
+        }
+        if (low) return null;
+        const hz = d - lim;                                    // żar i drgające powietrze wokół
+        if (hz <= 1.5) return chk(x, y, 0) ? Fp.dark : null;
+        const n = hash2(x, y + F.heat);
+        if (hz <= 4) return chk(x, y, 0) && n < 0.55 ? Fp.dark2 : null;
+        if (hz <= 7) return chk(x, y, 0) && n < 0.22 ? Fp.dark3 : null;
+        return null;
       },
+      tick(X, st) {
+        if (!st.tongues) st.tongues = [];
+        const T = st.tongues;
+        for (let i = T.length - 1; i >= 0; i--) { T[i].age += X.dt; if (T[i].age >= T[i].life) T.splice(i, 1); }
+        let big = 0, small = 0;
+        for (const tg of T) { if (tg.small) small++; else big++; }
+        const top = Sil.topEdge || [], side = Sil.sideEdge || [];
+        while (big < 4 && top.length) {                        // języki nad głową i barkami, rozłożone na szerokość
+          let i = 0, best = -1;
+          for (let tries = 0; tries < 6; tries++) {
+            const j = ((Math.random() * top.length / 2) | 0) * 2;
+            let dmin = 99;
+            for (const tg of T) if (!tg.small) dmin = Math.min(dmin, Math.abs(tg.sx - top[j]));
+            if (dmin > best) { best = dmin; i = j; }
+          }
+          T.push({ sx: top[i], sy: top[i + 1], age: -rand(0, 0.12), life: rand(0.4, 0.7), h: rand(13, 19), w: rand(2.4, 3.6), ph: rand(0, TAU), lean: rand(-0.5, 0.5), small: false });
+          big++;
+        }
+        while (small < 3 && side.length) {                     // mniejsze, z boków, odchylone na zewnątrz
+          const i = ((Math.random() * side.length / 2) | 0) * 2;
+          const out = side[i] < Sil.fw / 2 ? -1 : 1;
+          T.push({ sx: side[i] + out, sy: side[i + 1], age: -rand(0, 0.2), life: rand(0.3, 0.5), h: rand(5, 9), w: rand(1.4, 2.2), ph: rand(0, TAU), lean: out * rand(0.4, 0.9), small: true });
+          small++;
+        }
+      },
+      under(ctx, X, st) { if (st.tongues) for (const tg of st.tongues) drawTongue(ctx, X, tg); },
       ground(ctx, X, st) {
         const H = X.H, e = ellipse(H.rx, H.ry), t = X.t;
         for (let i = 0; i < e.fn; i++) {                      // żar: ditherowane wypełnienie
@@ -665,13 +763,13 @@
         }
       },
       spawn(X) {
-        X.rate('spark', 7, () => {
+        X.rate('spark', 6, () => {
           const p = X.edge();
-          X.emit(T_STREAK, p[0], p[1] - rand(0, 4), rand(-3, 3), rand(-34, -20), rand(0.4, 0.75), pick([2, 3]), pick(['#fff4c0', '#ffe080', '#ffffff']));
+          X.emit(T_STREAK, p[0] + rand(-2, 2), p[1] - rand(2, 6), rand(-4, 4), rand(-40, -24), rand(0.35, 0.65), pick([2, 3]), pick(['#fff4c0', '#ffe080', '#ffffff']));
         });
-        X.rate('ember', 5, () => {
+        X.rate('ember', 8, () => {
           const p = X.edge();
-          X.emit(T_EMBER, p[0], p[1], rand(-5, 5), rand(-26, -14), rand(0.6, 1), 1);
+          X.emit(T_EMBER, p[0] + rand(-3, 3), p[1] - rand(0, 4), rand(-7, 7), rand(-30, -14), rand(0.6, 1.1), 1);
         });
       }
     },
@@ -680,24 +778,30 @@
       name: 'Lód / Elektryczność',
       fallback: ['#ffffff', '#60c0ff'],
       prep(F) {
-        F.halo = 5.4 + 0.7 * Math.sin(F.t * TAU / 1.3);
+        F.halo = 6.0 + 0.7 * Math.sin(F.t * TAU / 1.3);
         F.ph = ((F.t * 7) | 0) & 1;                           // elektryczne migotanie ditheringu
         F.seed = (F.t * 20) | 0;
       },
       shade(d, x, y, F) {
         if (d <= 1.01) return Sp.core;
-        if (d <= 2.01) return Sp.cyan;
-        if (d <= 2.9) return Sp.blue;
-        if (d > 2 && d <= F.halo && hash2(x * 31 + F.seed, y) < 0.012) return Sp.white;   // trzaski
-        if (d <= 4.2) return chk(x, y, F.ph) ? Sp.b1 : Sp.b2;
-        if (d <= F.halo) return chk(x, y, F.ph) ? Sp.b3 : null;
+        if (d > 1.5 && d <= F.halo && hash2(x * 31 + F.seed, y * 17) < 0.03) return Sp.white;   // trzaski
+        if (d <= 2.01) return Sp.ice;
+        if (d <= 3.01) return Sp.cyan;
+        if (d <= 4.3) return chk(x, y, F.ph) ? Sp.c1 : Sp.c2;
+        if (d <= F.halo) return chk(x, y, F.ph) && hash2(x, y) < 0.7 ? Sp.c3 : null;
         return null;
       },
       ground(ctx, X) {
-        const H = X.H, e = ellipse(H.rx, H.ry), off = (X.t * 8) | 0;
+        const H = X.H, e = ellipse(H.rx, H.ry), off = (X.t * 8) | 0, gl = (X.t * 6) | 0;
+        for (let i = 0; i < e.fn; i++) {                      // szron: rzadkie jasne piksele + migoczące błyski
+          const x = e.fx[i], y = e.fy[i];
+          if (!chk(x, y, 0)) continue;
+          if (hash2(x + 40, y * 3 + gl) < 0.05) px(ctx, H.cx + x, H.feetY + y, '#ffffff');
+          else if (hash2(x * 5, y * 7) < 0.32) px(ctx, H.cx + x, H.feetY + y, '#a8e4f8');
+        }
         for (let i = 0; i < e.n; i++) {
           if ((i + off) % 3 === 2) continue;
-          px(ctx, H.cx + e.xs[i], H.feetY + e.ys[i], '#e8fbff');
+          px(ctx, H.cx + e.xs[i], H.feetY + e.ys[i], '#f0fcff');
         }
       },
       tick(X, st) {
@@ -715,18 +819,43 @@
           }
         }
         if (st.strike && X.t - st.strike.t0 > st.strike.dur) st.strike = null;
-        if (st.shock && X.t - st.shock.t0 > 0.5) st.shock = null;
+        if (st.shock && X.t - st.shock.t0 > 0.6) st.shock = null;
         st.cloudFlash = Math.max(0, st.cloudFlash - X.dt * 5);
-        // łuki elektryczne po ziemi: krótko widoczne, z przerwami
+        const H = X.H;
+        // kryształy lodu przy stopach (przeliczane, gdy zmieni się szerokość pierścienia)
+        if (!st.shards || st.shardRx !== H.rx) {
+          st.shardRx = H.rx; st.shards = [];
+          const n = 7;
+          for (let i = 0; i < n; i++) {
+            const u = (i / (n - 1)) * 2 - 1;
+            st.shards.push({ dx: Math.round(u * H.rx * 0.95 + rand(-1, 1)), dy: Math.round(rand(-2, 2)),
+              h: Math.max(3, Math.round(rand(5, 10) * (1 - Math.abs(u) * 0.35))), lean: u * rand(0.15, 0.5), ph: rand(0, TAU) });
+          }
+        }
+        // łuki elektryczne po ziemi: krótko widoczne, z przerwami, z iglicami
         if (!st.arcs || X.t >= st.arcs.until) {
           const on = !st.arcs || !st.arcs.on;
-          st.arcs = { on, until: X.t + (on ? rand(0.09, 0.16) : rand(0.08, 0.35)), pix: [] };
+          st.arcs = { on, until: X.t + (on ? rand(0.06, 0.12) : rand(0.04, 0.2)), pix: [] };
           if (on) {
-            const n = Math.random() < 0.5 ? 1 : 2;
+            const n = 2 + (Math.random() * 2 | 0);
             for (let i = 0; i < n; i++) {
               const s = Math.random() < 0.5 ? -1 : 1;
-              st.arcs.pix.push(boltPixels(s * 3, 0, s * rand(11, 20), rand(-2, 2), 4, 3, true));
+              const arc = boltPixels(s * 2, rand(-1, 1), s * rand(H.rx * 0.5, H.rx * 1.25), rand(-2, 2), 4, 3, true);
+              const spikes = [];
+              for (let j = 0; j < arc.length; j += 2) if (Math.random() < 0.15) spikes.push(arc[j], arc[j + 1] - 1, arc[j], arc[j + 1] - 2);
+              st.arcs.pix.push(arc.concat(spikes));
             }
+          }
+        }
+        // trzaski skaczące po krawędzi sylwetki
+        if (!st.crawl || X.t >= st.crawl.until) {
+          st.crawl = { until: X.t + rand(0.05, 0.1), arcs: [] };
+          const n = Math.random() * 3 | 0, e = Sil.edge;
+          for (let i = 0; i < n && e.length; i++) {
+            const j = ((Math.random() * e.length / 2) | 0) * 2;
+            let dx = e[j] - Sil.fw / 2, dy = e[j + 1] - Sil.fh * 0.55;
+            const len = Math.hypot(dx, dy) || 1, L = rand(4, 8);
+            st.crawl.arcs.push({ x: e[j], y: e[j + 1], pix: boltPixels(0, 0, dx / len * L, dy / len * L, 3, 2, false) });
           }
         }
         if (S.particles && Math.random() < X.dt * 1.6) {       // kropla z chmurki
@@ -735,23 +864,40 @@
         }
       },
       under(ctx, X, st) {
+        const H = X.H;
+        if (st.shards) for (const s of st.shards) if (s.dy < 0) drawShard(ctx, X, s);
         if (!st.shock) return;
-        const H = X.H, k = (X.t - st.shock.t0) / 0.5;
-        const rx = Math.round(H.rx + k * H.rx * 1.3), ry = Math.max(2, Math.round(rx / 3));
-        const e = ellipse(rx, ry);
-        for (let i = 0; i < e.n; i++) {
-          if (hash2(i, 77) < k * 0.9) continue;
-          px(ctx, H.cx + e.xs[i], H.feetY + e.ys[i], '#ffffff');
+        for (const lag of [0, 0.12]) {                         // podwójna fala uderzeniowa
+          const k = (X.t - st.shock.t0 - lag) / 0.48;
+          if (k < 0 || k >= 1) continue;
+          const rx = Math.round(H.rx + k * H.rx * 1.4), ry = Math.max(2, Math.round(rx / 3));
+          const e = ellipse(rx, ry);
+          for (let i = 0; i < e.n; i++) {
+            if (hash2(i, 77 + lag * 100) < k * 0.9) continue;
+            px(ctx, H.cx + e.xs[i], H.feetY + e.ys[i], lag ? '#9fe6ff' : '#ffffff');
+          }
         }
       },
       over(ctx, X, st) {
         const H = X.H, t = X.t;
+        if (st.shards) for (const s of st.shards) if (s.dy >= 0) drawShard(ctx, X, s);
         // łuki po ziemi
         if (st.arcs && st.arcs.on) {
           for (const arc of st.arcs.pix) {
             for (let i = 0; i < arc.length; i += 2) {
               const x = H.cx + arc[i], y = H.feetY + arc[i + 1];
               if (chk(x, y, 0)) px(ctx, x, y - 1, '#7fdcff');
+              px(ctx, x, y, '#ffffff');
+            }
+          }
+        }
+        // trzaski na krawędzi
+        if (st.crawl) {
+          for (const a of st.crawl.arcs) {
+            const ox = H.x + Math.round(a.x), oy = H.y + Math.round(a.y);
+            for (let i = 0; i < a.pix.length; i += 2) {
+              const x = ox + a.pix[i], y = oy + a.pix[i + 1];
+              if (chk(x, y, 1)) px(ctx, x + 1, y, '#6cc8ff');
               px(ctx, x, y, '#ffffff');
             }
           }
@@ -790,18 +936,23 @@
           }
           const ox = cx, oy = cy + 2;
           for (const arr of [s.pix, s.branch]) {
-            for (let i = 0; i < arr.length; i += 2) {
+            for (let i = 0; i < arr.length; i += 2) {           // poświata: cyjan obok, rzadki niebieski dalej
               const x = ox + arr[i], y = oy + arr[i + 1];
-              if (chk(x, y, 0)) { px(ctx, x - 1, y, '#5ab8ff'); px(ctx, x + 1, y, '#5ab8ff'); }
+              px(ctx, x - 1, y, '#6cc8ff'); px(ctx, x + 1, y, '#6cc8ff');
+              if (chk(x, y, 0)) { px(ctx, x - 2, y, '#2f6fe0'); px(ctx, x + 2, y, '#2f6fe0'); }
             }
             for (let i = 0; i < arr.length; i += 2) px(ctx, ox + arr[i], oy + arr[i + 1], '#ffffff');
           }
         }
       },
       spawn(X) {
-        X.rate('star', 5, () => {
+        X.rate('star', 4, () => {
           const p = Math.random() < 0.6 ? X.body() : X.edge();
-          X.emit(T_STAR, p[0] + rand(-2, 2), p[1] + rand(-2, 2), 0, rand(-6, -2), rand(0.45, 0.8), pick([2, 3]), pick(['#ffffff', '#c8f4ff', '#9fe6ff']));
+          X.emit(T_STAR8, p[0] + rand(-2, 2), p[1] + rand(-2, 2), 0, rand(-5, -1), rand(0.45, 0.8), pick([3, 3, 4]), pick(['#c8f4ff', '#9fe6ff']));
+        });
+        X.rate('x', 3, () => {
+          const p = Math.random() < 0.5 ? X.body() : X.edge();
+          X.emit(T_XSTAR, p[0] + rand(-3, 3), p[1] + rand(-3, 3), 0, rand(-4, -1), rand(0.4, 0.7), 1, '#d8f4ff');
         });
         X.rate('spark', 7, () => {
           const f = X.feet();
