@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Margonem – Aury postaci
 // @namespace    https://github.com/Harkryn/Dodatki
-// @version      2.7.1
+// @version      2.8.0
 // @description  Kosmetyczne aury pixel-art wokół Twojej postaci w nowym interfejsie (NI): 17 aur (magia, ogień, lód, żywioły) i ślad cienia. Ustawienia we wspólnym oknie „Dodatki” (przycisk-widżet na pasku gry). Tylko po stronie klienta – niczego nie zmienia w logice gry.
 // @author       Harkryn
 // @match        https://*.margonem.pl/*
@@ -36,7 +36,7 @@
 
   const W = window;
   if (W.__mgaAury) return;                    // druga kopia skryptu – nic nie rób
-  const VERSION = '2.7.1';
+  const VERSION = '2.8.0';
   const LOG = '[Aury]';
   const STORE_KEY = 'mga-settings-v1';
   const TAU = Math.PI * 2;
@@ -799,6 +799,67 @@
     };
   }
 
+  /** Chmura burzowa: kłęby (koła) + erozja szumem fbm, cieniowanie od jasnego wierzchu do ciemnego spodu,
+   *  błysk piorunu rozświetla ją od środka (najmocniej w miejscu fx). Bufor odświeżany najwyżej 30×/s. */
+  const StormCloud = (() => {
+    const CW = 54, CH = 26, CX = 27, CY = 15;
+    const cv = document.createElement('canvas'); cv.width = CW; cv.height = CH;
+    const cctx = cv.getContext('2d');
+    let img = null, lastT = -1, lastF = -1;
+    const TOP = hex01('#aab6d2'), MID = hex01('#465276'), LOW = hex01('#121829'), LIT = hex01('#eef6ff');
+    const B = [[-15, 3, 6.5], [-8, -1, 8], [1, -4, 9.5], [10, -1.5, 8.5], [17, 3, 6], [0, 3, 9.5]];
+    function render(t, fl, fx) {
+      if (t - lastT < 1 / 30 && t >= lastT && Math.abs(fl - lastF) < 0.04) return cv;
+      lastT = t; lastF = fl;
+      if (!img) img = cctx.createImageData(CW, CH);
+      const d = img.data;
+      d.fill(0);
+      const bx = [], by = [];
+      for (let i = 0; i < B.length; i++) { bx.push(B[i][0] + Math.sin(t * 0.5 + i) * 0.9); by.push(B[i][1] + Math.cos(t * 0.7 + i * 1.7) * 0.6); }
+      for (let y = 0; y < CH; y++) {
+        const v = y - CY;
+        for (let x = 0; x < CW; x++) {
+          const u = x - CX;
+          let dens = 0;
+          for (let i = 0; i < B.length; i++) {
+            const dx = u - bx[i], dy = (v - by[i]) * 1.15, q = 1 - Math.sqrt(dx * dx + dy * dy) / B[i][2];
+            if (q > dens) dens = q;
+          }
+          if (v > 4) dens -= (v - 4) * 0.22;                 // płaskawy spód
+          if (dens < -0.1) continue;                         // bez oderwanych strzępków
+          const n = fbm(u * 0.16 + t * 0.35, v * 0.2 - t * 0.12, 4);
+          const dd = dens + (n - 0.5) * 0.6;
+          if (dd <= 0.02) continue;
+          const a = sstep(0.02, 0.22, dd);
+          const s = clamp(clamp((v + 9) / 16, 0, 1) * 0.85 + (0.55 - n) * 0.6 - dd * 0.15, 0, 1);
+          let c = s < 0.5 ? mix3(TOP, MID, s * 2) : mix3(MID, LOW, (s - 0.5) * 2);
+          if (fl > 0.01) {
+            const f = fl * (0.35 + 0.65 * Math.exp(-((u - fx) * (u - fx)) / 98)) * (0.45 + 0.55 * n);
+            c = mix3(c, LIT, clamp(f, 0, 1) * 0.9);
+          }
+          const o = (y * CW + x) * 4;
+          d[o] = c[0] * 255; d[o + 1] = c[1] * 255; d[o + 2] = c[2] * 255; d[o + 3] = a * 245;
+        }
+      }
+      cctx.putImageData(img, 0, 0);
+      return cv;
+    }
+    return { render, CX, CY };
+  })();
+
+  /** Ukośny deszcz spod chmury do stóp: kilka kropel, każda co cykl w innym miejscu. */
+  function drawRain(ctx, X, cx, y0, y1) {
+    const span = Math.max(8, y1 - y0);
+    for (let i = 0; i < 9; i++) {
+      const ph = hash2(i, 7), f = X.t * 2.3 + ph, cyc = Math.floor(f), k = f - cyc;
+      const x = cx + Math.round((hash2(i, cyc) - 0.5) * 34 - k * 4);
+      const y = y0 + Math.round(k * span);
+      px(ctx, x, y, 'rgba(206,228,255,0.95)');
+      px(ctx, x + 1, y - 1, 'rgba(176,206,246,0.7)');
+      px(ctx, x + 2, y - 2, 'rgba(150,186,236,0.4)');
+    }
+  }
+
   /* ---------- Fabryka aur lodu i elektryczności ---------- */
   function makeIce(o) {
     const p = o.pal;
@@ -900,9 +961,8 @@
             }
           }
         }
-        if (o.lightning && S.particles && Math.random() < X.dt * 1.6) {   // kropla z chmurki
-          X.emit(T_STREAK, H.camX + H.cx + rand(-9, 9), H.camY + H.headY - 6, 0, rand(60, 80), rand(0.22, 0.32), 3, '#d8f4ff');
-        }
+        if (o.lightning && !st.strike && Math.random() < X.dt * 2.5) st.flashX = rand(-14, 14);   // błyski wewnątrz chmury
+        if (o.lightning && Math.random() < X.dt * 3) st.cloudFlash = Math.max(st.cloudFlash, rand(0.15, 0.35));
         if (o.orbit) st.orbitA = (st.orbitA || 0) + X.dt * o.orbit.speed;
       },
       under(ctx, X, st) {
@@ -948,38 +1008,23 @@
           for (const z of st.zap.list) drawBoltPix(ctx, z.pix, H.x + Math.round(z.x), H.y + Math.round(z.y), '#ffffff', o.glow, o.outer);
         }
         if (!o.lightning) return;
-        // chmurka: ditherowana, ciemnoniebieska, z jaśniejszym wierzchem
-        const cx = H.cx, cy = H.headY - 8 + Math.round(Math.sin(t * 1.5));
-        const fl = Math.max(st.cloudFlash || 0, st.strike ? 0.6 : 0);
-        const bump = (dx, c, w, hgt) => hgt * Math.exp(-((dx - c) * (dx - c)) / (2 * w * w));
-        for (let dx = -14; dx <= 14; dx++) {
-          const ax = Math.abs(dx);
-          const hgt = bump(dx, -7, 3.2, 4) + bump(dx, 0, 3.8, 6) + bump(dx, 7, 3.2, 4.5) + 0.6 * Math.sin(t * 1.3 + dx * 0.5);
-          const top = -Math.round(hgt);
-          const bot = ax > 11 ? 0 : 1;
-          if (top > bot) continue;
-          for (let dy = top; dy <= bot; dy++) {
-            const x = cx + dx, y = cy + dy;
-            const inner = dy > top && dy < bot && ax < 11;
-            if (!inner && !chk(x, y, 0)) continue;
-            let c;
-            if (dy === top) c = fl > 0.3 ? '#e8f8ff' : '#5f7fe4';
-            else if (dy === top + 1) c = fl > 0.3 ? '#bfe6ff' : (chk(x, y, 0) ? '#3a58b4' : '#2a3f8c');
-            else c = chk(x, y, 0) ? (fl > 0.3 ? '#a8dcff' : '#26398a') : (fl > 0.3 ? '#6aa8f0' : '#18214f');
-            px(ctx, x, y, c);
-          }
-        }
+        // chmura burzowa: kłęby z szumu fbm, jasny wierzch, ciemny spód, rozświetlana od środka przy piorunie
+        const cx = H.cx, cy = H.headY - 13 + Math.round(Math.sin(t * 1.1) * 0.8);
+        const fl = Math.max(st.cloudFlash || 0, st.strike ? 0.7 : 0);
+        drawRain(ctx, X, cx, cy + 5, H.feetY);
+        const cv = StormCloud.render(t, fl, st.strike ? 0 : (st.flashX || 0));
+        ctx.drawImage(cv, cx - StormCloud.CX, cy - StormCloud.CY);
         if (st.strike) {                                       // piorun z chmurki w postać
           const s = st.strike;
           if (!s.pix || t >= s.regen) {
-            const targetY = Math.round((H.headY + (H.feetY - H.headY) * 0.35) - (cy + 2));
+            const targetY = Math.round((H.headY + (H.feetY - H.headY) * 0.35) - (cy + 4));
             s.pix = boltPixels(0, 0, rand(-2, 2), targetY, 10, 4, false);
             const m = 2 * ((s.pix.length / 4) | 0);
             s.branch = boltPixels(s.pix[m], s.pix[m + 1], s.pix[m] + rand(-8, 8), s.pix[m + 1] + rand(4, 8), 4, 2, false);
             s.regen = t + 0.06;
           }
-          drawBoltPix(ctx, s.pix, cx, cy + 2, '#ffffff', o.glow, o.outer);
-          drawBoltPix(ctx, s.branch, cx, cy + 2, '#ffffff', o.glow, o.outer);
+          drawBoltPix(ctx, s.pix, cx, cy + 4, '#ffffff', o.glow, o.outer);
+          drawBoltPix(ctx, s.branch, cx, cy + 4, '#ffffff', o.glow, o.outer);
         }
       },
       spawn(X) {
