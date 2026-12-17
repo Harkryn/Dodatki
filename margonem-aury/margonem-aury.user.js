@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Margonem – Aury postaci
 // @namespace    https://github.com/Harkryn/Dodatki
-// @version      2.4.0
+// @version      2.5.0
 // @description  Kosmetyczne aury pixel-art wokół Twojej postaci w nowym interfejsie (NI): 17 aur (magia, ogień, lód, żywioły) i ślad cienia. Ustawienia we wspólnym oknie „Dodatki” (przycisk-widżet na pasku gry). Tylko po stronie klienta – niczego nie zmienia w logice gry.
 // @author       Harkryn
 // @match        https://*.margonem.pl/*
@@ -28,7 +28,7 @@
  *
  * STYL: pixel-art jak grafiki gry. Wszystko jest rysowane w siatce pikseli gry (1 jednostka = 1 piksel mapy),
  * bez rozmycia: półprzezroczystość to dithering (szachownica), obrys to warstwy liczone z mapy odległości
- * od sylwetki (rdzeń 1 px → kolor → ciemniejsza ditherowana poświata).
+ * od sylwetki (rdzeń 1 px → kolor → gładko zanikająca, ostra pikselowo poświata).
  */
 
 (function () {
@@ -36,7 +36,7 @@
 
   const W = window;
   if (W.__mgaAury) return;                    // druga kopia skryptu – nic nie rób
-  const VERSION = '2.4.0';
+  const VERSION = '2.5.0';
   const LOG = '[Aury]';
   const STORE_KEY = 'mga-settings-v1';
   const TAU = Math.PI * 2;
@@ -102,6 +102,19 @@
     const t = [];
     for (let h = 0; h < 360; h++) { const c = hslRgb(h, s, l); c.push(a); t.push(c); }
     return t;
+  }
+  /** Poświata obrysu: 8 poziomów przezroczystości jednego koloru (ostre piksele, bez ditheringu i losowych dziur). */
+  const GL = 8;
+  function glowTab(hex, amax) {
+    const c = rgba(hex), t = [null];
+    for (let k = 1; k <= GL; k++) t.push([c[0], c[1], c[2], Math.round(amax * k / GL)]);
+    return t;
+  }
+  /** Kolor poświaty w odległości d: pełny przy d0, zanika do zera przy d1. */
+  function glowAt(t, d, d0, d1) {
+    if (d > d1) return null;
+    const k = Math.ceil(GL * (d1 - d) / Math.max(0.5, d1 - d0));
+    return k > 0 ? t[k > GL ? GL : k] : null;
   }
   const hueIdx = (h) => ((Math.round(h) % 360) + 360) % 360;
   const hsl = (h, s, l) => 'hsl(' + hueIdx(h) + ',' + s + '%,' + l + '%)';
@@ -577,7 +590,7 @@
   // Paleta: Arkana
   const A = {
     core1: rgba('#ffffff'), core2: rgba('#ffd8ff'), mag: rgba('#e070ff'), vio: rgba('#a040ee'),
-    ind1: rgba('#6a3ad6', 235), ind2: rgba('#3d2ca6', 225), ind3: rgba('#2c2690', 205)
+    glow: glowTab('#b050ff', 200)
   };
   /** Język ognia w pikselach: szeroka podstawa, ostry, postrzępiony czubek, jasny środek. ramp: 5 kolorów krawędź → rdzeń. */
   function drawTongue(ctx, X, tg, ramp) {
@@ -645,7 +658,7 @@
   /* ---------- Fabryka aur ognia ---------- */
   function makeFire(o) {
     const band = o.band.map((c) => rgba(c)), core = rgba(o.core);
-    const haze = [rgba(o.haze[0], 225), rgba(o.haze[1], 190), rgba(o.haze[2], 150)];
+    const haze = glowTab(o.glow || o.band[2], 170);
     const tg = Object.assign({ big: 4, small: 3, h: [13, 19], w: [2.4, 3.6] }, o.tongues || {});
     return {
       id: o.id, name: o.name, group: 'Ogień', fallback: [o.core, o.band[2]],
@@ -669,12 +682,7 @@
           return r <= 0.5 ? band[0] : r <= 0.72 ? band[1] : r <= 0.88 ? band[2] : band[3];
         }
         if (low) return null;
-        const hz = d - lim;                                    // żar i drgające powietrze wokół
-        if (hz <= 1.5) return chk(x, y, 0) ? haze[0] : null;
-        const n = hash2(x, y + F.heat);
-        if (hz <= 4) return chk(x, y, 0) && n < (o.hazeDense || 0.55) ? haze[1] : null;
-        if (hz <= 7) return chk(x, y, 0) && n < (o.hazeDense || 0.55) * 0.4 ? haze[2] : null;
-        return null;
+        return glowAt(haze, d, lim, lim + 3.5);                // gładki żar wokół (bez szumu)
       },
       tick(X, st) {
         if (!st.tongues) st.tongues = [];
@@ -708,7 +716,7 @@
           const x = e.fx[i], y = e.fy[i];
           if (!chk(x, y, 0)) continue;
           const v = noise2(x * 0.35 + t * 1.5, y * 0.6 - t * 2);
-          px(ctx, H.cx + x, H.feetY + y, v > 0.55 ? f[0] : (v > 0.3 ? f[1] : f[2]));
+          if (v > 0.3) px(ctx, H.cx + x, H.feetY + y, v > 0.55 ? f[0] : f[1]);   // bez ciemnego trzeciego koloru
         }
         for (let i = 0; i < e.n; i++) px(ctx, H.cx + e.xs[i], H.feetY + e.ys[i], (i % 5 === 0) ? o.ring.line2 : o.ring.line);
         const k = (t % 1.1) / 1.1;                             // rozchodzący się drugi pierścień (puls)
@@ -747,7 +755,7 @@
   /* ---------- Fabryka aur lodu i elektryczności ---------- */
   function makeIce(o) {
     const p = o.pal;
-    const P_ = { core: rgba(p[0]), ice: rgba(p[1]), cyan: rgba(p[2]), c1: rgba(p[3], 240), c2: rgba(p[4], 225), c3: rgba(p[5], 185), white: rgba('#ffffff') };
+    const P_ = { core: rgba(p[0]), ice: rgba(p[1]), cyan: rgba(p[2]), glow: glowTab(p[3], 210), white: rgba('#ffffff') };
     const halo = o.halo || 6;
     return {
       id: o.id, name: o.name, group: 'Lód i błyskawice', fallback: [p[0], p[3]],
@@ -761,9 +769,7 @@
         if (d > 1.5 && d <= F.halo && hash2(x * 31 + F.seed, y * 17) < (o.crackle == null ? 0.03 : o.crackle)) return P_.white;
         if (d <= 2.01) return P_.ice;
         if (d <= 3.01) return P_.cyan;
-        if (d <= 4.3) return chk(x, y, F.ph) ? P_.c1 : P_.c2;
-        if (d <= F.halo) return chk(x, y, F.ph) && hash2(x, y) < (o.mist || 0.7) ? P_.c3 : null;
-        return null;
+        return glowAt(P_.glow, d, 3.01, F.halo);
       },
       ground(ctx, X) {
         const H = X.H, e = ellipse(H.rx, H.ry), off = (X.t * 8) | 0, gl = (X.t * 6) | 0;
@@ -980,11 +986,11 @@
     }),
     makeFire({
       id: 'hellfire', name: 'Piekielny ogień: czerwień i czarny dym',
-      core: '#ffd8a8', band: ['#ff7a30', '#e8381a', '#b01810', '#6a0a0a'], haze: ['#5a0a0a', '#3a0606', '#220404'], hazeDense: 0.7,
+      core: '#ffd8a8', band: ['#ff7a30', '#e8381a', '#c82014', '#a01410'], haze: ['#5a0a0a', '#3a0606', '#220404'], hazeDense: 0.7,
       ramp: ['#4a0606', '#9a1410', '#e0301a', '#ff7a2a', '#ffd8a8'], embers: 'hell', thick: 3.4,
       tongues: { big: 4, small: 3, h: [14, 21], w: [2.4, 3.6] },
       sparks: ['#ff8a40', '#ffc890'], smoke: ['#2a0808', '#3a0c0c', '#160404'],
-      ring: { fill: ['#e0301a', '#8a1410', '#2a0606'], line: '#ff6a2a', line2: '#ffc890', pulse: '#c02810' }
+      ring: { fill: ['#e0301a', '#b81c12'], line: '#ff6a2a', line2: '#ffc890', pulse: '#c02810' }
     }),
     makeFire({
       id: 'bluefire', name: 'Niebieski ogień: chłodne płomienie',
@@ -1070,7 +1076,7 @@
 
   function makeElement(o) {
     const p = o.pal;
-    const C = { core: rgba(p[0]), l1: rgba(p[1]), l2: rgba(p[2]), c1: rgba(p[3], 240), c2: rgba(p[4], 225), c3: rgba(p[5], 185), crack: rgba(o.crackle && o.crackle.color || '#ffffff') };
+    const C = { core: rgba(p[0]), l1: rgba(p[1]), l2: rgba(p[2]), glow: glowTab(p[3], 210), crack: rgba(o.crackle && o.crackle.color || '#ffffff') };
     const halo = o.halo || 6;
     let cracks = null;
     return {
@@ -1087,9 +1093,7 @@
         if (o.crackle && d > 1.5 && d <= hl && hash2(x * 31 + F.seed, y * 17) < o.crackle.p) return C.crack;
         if (d <= 2.01) return C.l1;
         if (d <= 3.01) return C.l2;
-        if (d <= 4.3) return chk(x, y, F.ph) ? C.c1 : C.c2;
-        if (d <= hl) return chk(x, y, F.ph) && hash2(x, y) < (o.mist || 0.65) ? C.c3 : null;
-        return null;
+        return glowAt(C.glow, d, 3.01, hl);
       },
       ground(ctx, X) {
         const H = X.H, e = ellipse(H.rx, H.ry), t = X.t, r = o.ring;
@@ -1310,6 +1314,8 @@
   ];
   // Tęcza: poziomy jasności dla warstw obrysu
   const RB = [hueTable(100, 82, 255), hueTable(100, 64, 255), hueTable(95, 54, 245), hueTable(90, 50, 215)];
+  const RBG = [null];                                          // poświata tęczy: odcienie × poziomy przezroczystości
+  for (let k = 1; k <= GL; k++) RBG.push(hueTable(95, 58, Math.round(200 * k / GL)));
 
   /** Wspólne: pierścień „wznoszący się” – tylna połowa pod postacią, przednia nad. */
   function drawRisingRing(ctx, X, ring, front) {
@@ -1343,9 +1349,7 @@
         if (d <= 1.01) return F.pulse > 0.55 ? A.core1 : A.core2;
         if (d <= 2.01) return A.mag;
         if (d <= 2.9) return A.vio;
-        if (d <= 4.2) return chk(x, y, F.ph) ? A.ind1 : A.ind2;
-        if (d <= F.halo) return chk(x, y, F.ph) ? A.ind3 : null;
-        return null;
+        return glowAt(A.glow, d, 2.9, F.halo);
       },
       ground(ctx, X) {
         const H = X.H, e = ellipse(H.rx, H.ry), t = X.t;
@@ -1399,9 +1403,9 @@
         if (d <= 1.01) return RB[0][hueIdx(h)];
         if (d <= 2.01) return RB[1][hueIdx(h + 35)];
         if (d <= 2.9) return RB[2][hueIdx(h + 70)];
-        if (d <= 4.2) return chk(x, y, 0) ? RB[3][hueIdx(h + 100)] : null;
-        if (d <= F.halo) return chk(x, y, 0) && ((x >> 1) + (y >> 1)) & 1 ? RB[3][hueIdx(h + 130)] : null;
-        return null;
+        if (d > F.halo) return null;
+        const k = Math.ceil(GL * (F.halo - d) / (F.halo - 2.9));
+        return k > 0 ? RBG[k > GL ? GL : k][hueIdx(h + 100)] : null;
       },
       ground(ctx, X) {
         const H = X.H, e = ellipse(H.rx, H.ry), rot = X.t * 120;
