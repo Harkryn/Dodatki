@@ -46,6 +46,6 @@ Pixel-artowe aury wokół Twojej postaci i ślad cienia przy chodzeniu, 17 do wy
 - **Lód i błyskawice:** burza (chmura i pioruny), mróz (śnieg i kryształy), elektryczność (fioletowe wyładowania), lodowe odłamki (krążące kryształy),
 - **Żywioły:** woda (bąbelki i kręgi), ziemia (krążące kamienie i pęknięcia), wiatr (wirujące podmuchy), natura (liście i kwiaty), trucizna (kwaśna zieleń i fioletowe opary), mrok (czarno-fioletowy dym), światło (aureola i promienie).
 
-Tylko wygląd, widoczne tylko u Ciebie. Włącznik i ustawienia w oknie „Dodatki”. Alt+A przełącza aurę, Alt+Shift+A otwiera okno „Dodatki”.
+Tylko wygląd, widoczne tylko u Ciebie. Włącznik i ustawienia w oknie „Dodatki”. Alt+A przełącza aurę, Alt+Shift+A otwiera okno „Dodatki”. Opcja „Zapisz osobno dla postaci” daje danej postaci własną aurę i ustawienia (pozostałe postacie korzystają ze wspólnych).
 
 [Zainstaluj](https://github.com/Harkryn/Dodatki/raw/main/margonem-aury/margonem-aury.user.js)
