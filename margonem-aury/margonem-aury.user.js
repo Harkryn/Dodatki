@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Margonem – Aury postaci
 // @namespace    https://github.com/Harkryn/Dodatki
-// @version      2.5.0
+// @version      2.6.0
 // @description  Kosmetyczne aury pixel-art wokół Twojej postaci w nowym interfejsie (NI): 17 aur (magia, ogień, lód, żywioły) i ślad cienia. Ustawienia we wspólnym oknie „Dodatki” (przycisk-widżet na pasku gry). Tylko po stronie klienta – niczego nie zmienia w logice gry.
 // @author       Harkryn
 // @match        https://*.margonem.pl/*
@@ -36,7 +36,7 @@
 
   const W = window;
   if (W.__mgaAury) return;                    // druga kopia skryptu – nic nie rób
-  const VERSION = '2.5.0';
+  const VERSION = '2.6.0';
   const LOG = '[Aury]';
   const STORE_KEY = 'mga-settings-v1';
   const TAU = Math.PI * 2;
@@ -188,7 +188,7 @@
    * Co klatkę: aura „cieniuje” każdy piksel wokół sylwetki (shade) → ImageData → jeden drawImage.
    * ===================================================================== */
   const Sil = (() => {
-    const P = 14;
+    const P = 26;                               // margines wokół klatki: tyle mogą sięgać obrys i płomienie
     const src = document.createElement('canvas');
     const sctx = src.getContext('2d', { willReadFrequently: true });
     const out = document.createElement('canvas');
@@ -253,14 +253,27 @@
           below[i] = last < 0 ? 999 : last - y;
         }
       }
-      const ci = [], cd = [], cv = [];
+      // „Odległość płomienia”: ogień pnie się w górę, w bok kosztuje UPK px za kolumnę → wysoko nad głową, cienko po bokach,
+      // nic pod stopami (jak ramka płomieni w Legendary Frame Plus, tylko wokół sylwetki).
+      const UPK = 3, UPR = 9;
+      const cu = [];
+      const ci = [], cd = [];
       for (let i = 0; i < N; i++) {
         const d = dist[i] / 3;
-        if (d > 0 && d <= P) { ci.push(i); cd.push(d); cv.push(below[i]); }
+        if (!(d > 0 && d <= P)) continue;
+        const x = i % Wd;
+        let m = below[i];
+        for (let dx = 1; dx <= UPR; dx++) {
+          const c = dx * UPK;
+          if (c >= m) break;
+          if (x - dx >= 0 && below[i - dx] + c < m) m = below[i - dx] + c;
+          if (x + dx < Wd && below[i + dx] + c < m) m = below[i + dx] + c;
+        }
+        ci.push(i); cd.push(d); cu.push(Math.min(m, 999));
       }
       st.candIdx = Int32Array.from(ci);
       st.candD = Float32Array.from(cd);
-      st.candV = Int16Array.from(cv);
+      st.candV = Int16Array.from(cu);
       st.n = ci.length;
 
       const colTop = new Int16Array(Wd).fill(32767);
@@ -367,7 +380,7 @@
       data.fill(0);
       for (let k = 0; k < st.n; k++) {
         const i = ci[k];
-        const c = shade(cd[k], i % Wd, (i / Wd) | 0, F, cv[k]);
+        const c = shade(cd[k], i % Wd, (i / Wd) | 0, F, cv[k]);   // cv: „odległość płomienia” (patrz analyze)
         if (!c) continue;
         const o = i * 4;
         data[o] = c[0]; data[o + 1] = c[1]; data[o + 2] = c[2]; data[o + 3] = c[3];
@@ -592,30 +605,6 @@
     core1: rgba('#ffffff'), core2: rgba('#ffd8ff'), mag: rgba('#e070ff'), vio: rgba('#a040ee'),
     glow: glowTab('#b050ff', 200)
   };
-  /** Język ognia w pikselach: szeroka podstawa, ostry, postrzępiony czubek, jasny środek. ramp: 5 kolorów krawędź → rdzeń. */
-  function drawTongue(ctx, X, tg, ramp) {
-    const k = tg.age / tg.life;
-    if (k < 0 || k >= 1) return;
-    const H = X.H;
-    const grow = k < 0.2 ? 0.55 + 0.45 * (k / 0.2) : 1 - 0.35 * ((k - 0.2) / 0.8);
-    const h = Math.max(2, Math.round(tg.h * grow));
-    const bx = H.x + Math.round(tg.sx), by = H.y + Math.round(tg.sy) + 2;
-    for (let r = 0; r < h; r++) {
-      const v = r / h;
-      const half = tg.w * Math.pow(1 - v, 0.75) * (v < 0.2 ? 0.75 + 1.25 * v : 1);
-      const off = Math.round(Math.sin(X.t * 10 + tg.ph + v * 3.5) * v * 1.5 + tg.lean * v * 3);
-      const hw = Math.floor(half + 0.35);
-      const y = by - r;
-      for (let dx = -hw; dx <= hw; dx++) {
-        const x = bx + off + dx;
-        if (v > 0.75 && !chk(x, y, 0)) continue;         // postrzępiony czubek
-        const e = Math.abs(dx) / (half + 0.6);
-        const heat = (1 - v * 0.7) * (1 - e * e);
-        px(ctx, x, y, ramp[heat > 0.62 ? 4 : heat > 0.45 ? 3 : heat > 0.28 ? 2 : heat > 0.12 ? 1 : 0]);
-      }
-    }
-  }
-
   /** Kryształ lodu przy stopach: szpikulec 2 px → 1 px, oświetlona prawa strona, błysk na czubku. c: [podstawa, ciało, światło, czubek] */
   function drawShard(ctx, X, s, c) {
     const H = X.H;
@@ -656,60 +645,72 @@
   }
 
   /* ---------- Fabryka aur ognia ---------- */
+  /** fbm (suma oktaw szumu z obrotem) – jak w shaderze ognia Legendary Frame Plus. */
+  function fbm(x, y, oct) {
+    let v = 0, a = 0.5, s = 0;
+    for (let i = 0; i < oct; i++) {
+      v += a * noise2(x, y); s += a;
+      const nx = (0.8 * x + 0.6 * y) * 2.03 + 17, ny = (-0.6 * x + 0.8 * y) * 2.03 + 9;
+      x = nx; y = ny; a *= 0.5;
+    }
+    return v / s;
+  }
+  const hex01 = (h) => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
+  const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+  /* ---------- Fabryka aur ognia ----------
+   * Model płomieni z ramki „Płonąca ramka” (Legendary Frame Plus), przeniesiony na sylwetkę postaci:
+   * ciepło maleje z „odległością płomienia” (w górę tanio, w bok drogo), a szum fbm z zawirowaniem,
+   * przesuwany w górę, „zjada” je coraz mocniej ku czubkom → osobne, falujące języki ognia. */
   function makeFire(o) {
-    const band = o.band.map((c) => rgba(c)), core = rgba(o.core);
-    const haze = glowTab(o.glow || o.band[2], 170);
-    const tg = Object.assign({ big: 4, small: 3, h: [13, 19], w: [2.4, 3.6] }, o.tongues || {});
+    const fl = o.flame || {};
+    const deep = hex01(fl.deep || o.ramp[0]), mid = hex01(fl.mid || o.ramp[2]), core = hex01(fl.core || o.ramp[3]);
+    const hot = hex01(fl.hot || '#fff8e0');
+    const glowC = mix3(deep, mid, 0.45);
+    const HN = 96, HMAX = 1.35, HT = [];                       // tablica: ciepło → [r,g,b,a] (0..1)
+    for (let i = 0; i <= HN; i++) {
+      const heat = i / HN * HMAX;
+      let c = mix3(mix3(deep, [0, 0, 0], 0.55), deep, sstep(0, 0.25, heat));
+      c = mix3(c, mid, sstep(0.25, 0.62, heat));
+      c = mix3(c, core, sstep(0.68, 0.98, heat));
+      c = mix3(c, hot, sstep(1.0, 1.3, heat) * 0.6);
+      c.push(sstep(0, 0.16, heat) * (0.7 + 0.3 * sstep(0.15, 0.5, heat)));
+      HT.push(c);
+    }
+    const OUT = [0, 0, 0, 0];
+    const reach = o.reach || 17, speed = o.speed || 1;
     return {
       id: o.id, name: o.name, group: 'Ogień', fallback: [o.core, o.band[2]],
       prep(F) {
-        const Wd = Sil.W, Hd = Sil.H;
+        const Wd = Sil.W;
         if (!F.colN || F.colN.length !== Wd) F.colN = new Float32Array(Wd);
-        if (!F.rowN || F.rowN.length !== Hd) F.rowN = new Float32Array(Hd);
-        // migotanie krawędzi: szum liczony raz na wiersz i raz na kolumnę (nie na każdy piksel)
-        for (let x = 0; x < Wd; x++) F.colN[x] = noise2(x * 0.55 + 2.7, F.t * 3.3);
-        for (let y = 0; y < Hd; y++) F.rowN[y] = noise2(y * 0.45 + F.t * 8, 5.1);
-        F.feetRow = Sil.bbox.maxY + Sil.P;
-        F.heat = (F.t * 10) | 0;                               // przesuw żaru w górę (1 px / 0,1 s)
+        F.ft = F.t * speed;
+        // wolne migotanie wysokości płomieni wzdłuż szerokości
+        for (let x = 0; x < Wd; x++) F.colN[x] = noise2(x * 0.09 + 3.1, F.ft * 2.2) * 0.65 + noise2(x * 0.21 + 9.7, F.ft * 4.1) * 0.35;
       },
-      shade(d, x, y, F) {
-        let lim = (o.thick || 3.1) + 1.1 * F.rowN[y] + 0.8 * F.colN[x];
-        const low = y > F.feetRow - 1;
-        if (low) lim = Math.min(lim, 2);
-        if (d <= 1.01) return core;
-        if (d <= lim) {
-          const r = d / lim;
-          return r <= 0.5 ? band[0] : r <= 0.72 ? band[1] : r <= 0.88 ? band[2] : band[3];
-        }
-        if (low) return null;
-        return glowAt(haze, d, lim, lim + 3.5);                // gładki żar wokół (bez szumu)
-      },
-      tick(X, st) {
-        if (!st.tongues) st.tongues = [];
-        const T = st.tongues;
-        for (let i = T.length - 1; i >= 0; i--) { T[i].age += X.dt; if (T[i].age >= T[i].life) T.splice(i, 1); }
-        let big = 0, small = 0;
-        for (const q of T) { if (q.small) small++; else big++; }
-        const top = Sil.topEdge || [], side = Sil.sideEdge || [];
-        while (big < tg.big && top.length) {                   // języki nad głową i barkami, rozłożone na szerokość
-          let i = 0, best = -1;
-          for (let tries = 0; tries < 6; tries++) {
-            const j = ((Math.random() * top.length / 2) | 0) * 2;
-            let dmin = 99;
-            for (const q of T) if (!q.small) dmin = Math.min(dmin, Math.abs(q.sx - top[j]));
-            if (dmin > best) { best = dmin; i = j; }
+      shade(d, x, y, F, u) {
+        const flick = F.colN[x];
+        const span = reach * (0.72 + 0.56 * flick);
+        let a = 0, r = 0, g = 0, b = 0;
+        if (u < span * 1.35) {
+          const t = F.ft, qx = x * 0.16, qy = y * 0.16 + t * 2.6;
+          const wx = fbm(qx * 0.6, qy * 0.6 + t * 0.35, 3), wy = fbm(qx * 0.6 + 5.3, qy * 0.6 + 2.8 + t * 0.35, 3);
+          const n = fbm(qx * 1.7 + (wx - 0.5) * 2.4, qy + (wy - 0.5) * 2.4, 4);
+          const h = 1 - u / span, tip = clamp(1 - h, 0, 1);
+          const heat = h * 0.9 + (n - 0.5) * (0.55 + 1.6 * tip) - tip * tip * 0.3;
+          if (heat > 0) {
+            const c = HT[heat >= HMAX ? HN : (heat / HMAX * HN) | 0];
+            a = c[3]; r = c[0] * a; g = c[1] * a; b = c[2] * a;
           }
-          T.push({ sx: top[i], sy: top[i + 1], age: -rand(0, 0.12), life: rand(0.4, 0.7), h: rand(tg.h[0], tg.h[1]), w: rand(tg.w[0], tg.w[1]), ph: rand(0, TAU), lean: rand(-0.5, 0.5), small: false });
-          big++;
         }
-        while (small < tg.small && side.length) {              // mniejsze, z boków, odchylone na zewnątrz
-          const i = ((Math.random() * side.length / 2) | 0) * 2;
-          const out = side[i] < Sil.fw / 2 ? -1 : 1;
-          T.push({ sx: side[i] + out, sy: side[i + 1], age: -rand(0, 0.2), life: rand(0.3, 0.5), h: rand(5, 9), w: rand(1.4, 2.2), ph: rand(0, TAU), lean: out * rand(0.4, 0.9), small: true });
-          small++;
-        }
+        const glow = Math.exp(-d / (reach * 0.28)) * 0.42 * (0.55 + 0.7 * flick);   // poświata pod płomieniami
+        r += glowC[0] * glow * (1 - a); g += glowC[1] * glow * (1 - a); b += glowC[2] * glow * (1 - a);
+        a += glow * (1 - a);
+        if (a < 0.05) return null;
+        OUT[0] = r / a * 255; OUT[1] = g / a * 255; OUT[2] = b / a * 255; OUT[3] = a * 255;
+        return OUT;
       },
-      under(ctx, X, st) { if (st.tongues) for (const q of st.tongues) drawTongue(ctx, X, q, o.ramp); },
       ground(ctx, X) {
         const H = X.H, e = ellipse(H.rx, H.ry), t = X.t, f = o.ring.fill;
         for (let i = 0; i < e.fn; i++) {                      // żar: ditherowane wypełnienie
@@ -980,22 +981,24 @@
     makeFire({
       id: 'fire', name: 'Ogień: płomienie nad głową',
       core: '#fffbe0', band: ['#ffe45a', '#ffbe32', '#ff8a1e', '#e8501a'], haze: ['#b03418', '#8a2614', '#6a1c10'],
-      ramp: ['#d8400f', '#ff7418', '#ffae2a', '#ffe45a', '#fffbe0'], embers: 'fire',
+      ramp: ['#d8400f', '#ff7418', '#ffae2a', '#ffe45a', '#fffbe0'], embers: 'fire', reach: 17,
+      flame: { deep: '#e62d28', mid: '#ff8101', core: '#ffe279' },
       sparks: ['#fff4c0', '#ffe080', '#ffffff'],
       ring: { fill: ['#ffb02a', '#ff7a1a', '#c03412'], line: '#ffd860', line2: '#fff2b0', pulse: '#ffc850' }
     }),
     makeFire({
       id: 'hellfire', name: 'Piekielny ogień: czerwień i czarny dym',
       core: '#ffd8a8', band: ['#ff7a30', '#e8381a', '#c82014', '#a01410'], haze: ['#5a0a0a', '#3a0606', '#220404'], hazeDense: 0.7,
-      ramp: ['#4a0606', '#9a1410', '#e0301a', '#ff7a2a', '#ffd8a8'], embers: 'hell', thick: 3.4,
-      tongues: { big: 4, small: 3, h: [14, 21], w: [2.4, 3.6] },
+      ramp: ['#4a0606', '#9a1410', '#e0301a', '#ff7a2a', '#ffd8a8'], embers: 'hell', reach: 19, speed: 1.15,
+      flame: { deep: '#8a1010', mid: '#e0301a', core: '#ff9a3a', hot: '#ffd8a8' },
       sparks: ['#ff8a40', '#ffc890'], smoke: ['#2a0808', '#3a0c0c', '#160404'],
       ring: { fill: ['#e0301a', '#b81c12'], line: '#ff6a2a', line2: '#ffc890', pulse: '#c02810' }
     }),
     makeFire({
       id: 'bluefire', name: 'Niebieski ogień: chłodne płomienie',
       core: '#ffffff', band: ['#c8f4ff', '#7fd8ff', '#3a9cff', '#2a5ae0'], haze: ['#2440b0', '#1a3090', '#122266'],
-      ramp: ['#1e3aa0', '#2f7cf0', '#5cc8ff', '#bff0ff', '#ffffff'], embers: 'blue',
+      ramp: ['#1e3aa0', '#2f7cf0', '#5cc8ff', '#bff0ff', '#ffffff'], embers: 'blue', reach: 16,
+      flame: { deep: '#2a50d8', mid: '#3aa0ff', core: '#bff0ff', hot: '#ffffff' },
       sparks: ['#ffffff', '#bff0ff', '#7fd8ff'],
       ring: { fill: ['#7fd8ff', '#3a9cff', '#1e3aa0'], line: '#c8f4ff', line2: '#ffffff', pulse: '#5cc8ff' }
     }),
@@ -1003,7 +1006,8 @@
       id: 'goldfire', name: 'Złoty żar: iskry i złote gwiazdki',
       core: '#ffffff', band: ['#fff4b0', '#ffe070', '#ffc840', '#e8a020'], haze: ['#c08a20', '#8a6018', '#5a4010'], hazeDense: 0.4, thick: 2.6,
       ramp: ['#c87a10', '#ffb020', '#ffd860', '#fff2b0', '#ffffff'], embers: 'gold',
-      tongues: { big: 3, small: 2, h: [9, 13], w: [2, 3] }, emberRate: 14, sparkRate: 9,
+      reach: 12, speed: 0.85, flame: { deep: '#c87a10', mid: '#ffb020', core: '#fff2b0', hot: '#ffffff' },
+      emberRate: 14, sparkRate: 9,
       sparks: ['#ffffff', '#fff4b0', '#ffe070'], stars: ['#fff4b0', '#ffd860', '#ffffff'],
       ring: { fill: ['#ffe070', '#ffc840', '#c08a20'], line: '#fff4b0', line2: '#ffffff', pulse: '#ffd860' }
     })
