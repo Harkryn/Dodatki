@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Margonem – Aury postaci
 // @namespace    https://github.com/Harkryn/Dodatki
-// @version      2.6.0
+// @version      2.7.0
 // @description  Kosmetyczne aury pixel-art wokół Twojej postaci w nowym interfejsie (NI): 17 aur (magia, ogień, lód, żywioły) i ślad cienia. Ustawienia we wspólnym oknie „Dodatki” (przycisk-widżet na pasku gry). Tylko po stronie klienta – niczego nie zmienia w logice gry.
 // @author       Harkryn
 // @match        https://*.margonem.pl/*
@@ -36,7 +36,7 @@
 
   const W = window;
   if (W.__mgaAury) return;                    // druga kopia skryptu – nic nie rób
-  const VERSION = '2.6.0';
+  const VERSION = '2.7.0';
   const LOG = '[Aury]';
   const STORE_KEY = 'mga-settings-v1';
   const TAU = Math.PI * 2;
@@ -61,12 +61,58 @@
     return Object.assign({}, DEFAULTS, s);
   }
   const S = loadSettings();
+
+  // Ustawienia per postać: { "świat:idPostaci": { enabled, aura, intensity, particles, ring, trail, nick } }.
+  // Postać bez własnego wpisu używa wspólnych ustawień (STORE_KEY).
+  const CHAR_KEY = 'mga-char-v1';
+  const FIELDS_S = Object.keys(DEFAULTS);
+  const Char = { key: null, nick: '', own: false };
+  function loadChars() {
+    try { return JSON.parse(localStorage.getItem(CHAR_KEY) || '{}') || {}; } catch (e) { return {}; }
+  }
+  function saveChars(m) { try { localStorage.setItem(CHAR_KEY, JSON.stringify(m)); } catch (e) { /* tryb prywatny */ } }
+  const pickS = (src) => { const o = {}; for (const k of FIELDS_S) if (src[k] !== undefined) o[k] = src[k]; return o; };
+
+  function writeNow() {
+    try {
+      if (Char.own && Char.key) {
+        const m = loadChars();
+        m[Char.key] = Object.assign(pickS(S), { nick: Char.nick });
+        saveChars(m);
+      } else localStorage.setItem(STORE_KEY, JSON.stringify(pickS(S)));
+    } catch (e) { /* tryb prywatny itp. */ }
+  }
   let saveTimer = 0;
   function saveSettings() {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e) { /* tryb prywatny itp. */ }
-    }, 150);
+    saveTimer = setTimeout(writeNow, 150);
+  }
+
+  /** Rozpoznaje zalogowaną postać (raz, gdy gra ją wczyta) i wczytuje jej zapisaną aurę. */
+  function detectChar() {
+    if (Char.key) return true;
+    const E = W.Engine, d = E && E.hero && E.hero.d;
+    if (!d || d.id == null) return false;
+    Char.key = location.hostname.split('.')[0] + ':' + d.id;
+    Char.nick = String(d.nick || '');
+    const own = loadChars()[Char.key];
+    if (own) {
+      Char.own = true;
+      Object.assign(S, DEFAULTS, pickS(own));
+      Particles.clear();                                     // wołane dopiero po starcie (boot / okno ustawień)
+    }
+    return true;
+  }
+
+  /** Włącza/wyłącza osobny zapis dla bieżącej postaci. */
+  function setCharOwn(on) {
+    if (!detectChar()) return;
+    clearTimeout(saveTimer);
+    if (on) { Char.own = true; writeNow(); return; }        // kopia obecnych ustawień jako profil postaci
+    const m = loadChars(); delete m[Char.key]; saveChars(m);
+    Char.own = false;
+    Object.assign(S, loadSettings());                        // powrót do wspólnych ustawień
+    Particles.clear();
   }
 
   /* =====================================================================
@@ -1774,6 +1820,16 @@
       c.append(cb, document.createTextNode(label));
       box.appendChild(c);
     });
+    if (detectChar()) {                                     // zapis per postać
+      const c = mk('label', 'mgd-check');
+      const cb = mk('input'); cb.type = 'checkbox'; cb.checked = Char.own;
+      cb.addEventListener('change', () => { setCharOwn(cb.checked); UI.sync(); });
+      c.append(cb, document.createTextNode('Zapisz osobno dla postaci ' + (Char.nick || 'tej postaci')));
+      box.appendChild(c);
+      box.appendChild(mk('div', 'mgd-note', Char.own
+        ? 'Ta postać ma własną aurę i ustawienia. Odznacz, by wrócić do wspólnych.'
+        : 'Ustawienia wspólne dla wszystkich postaci bez własnego zapisu.'));
+    }
     box.appendChild(mk('div', 'mgd-note', 'Alt+A – następna aura · Alt+Shift+A – okno Dodatki'));
     if (statusMsg) { const s = mk('div', 'mgd-note', statusMsg); s.style.color = '#ff9a9a'; box.appendChild(s); }
   }
@@ -1823,7 +1879,7 @@
    * 9. START
    * ===================================================================== */
   W.__mgaAury = {
-    version: VERSION, settings: S, state: R, auras: AURAS, mode: () => hookMode,
+    version: VERSION, settings: S, state: R, char: Char, auras: AURAS, mode: () => hookMode,
     set(k, v) { S[k] = v; saveSettings(); UI.sync(); },
     destroy() {
       uninstall();
@@ -1848,8 +1904,10 @@
         bindKeys();
         registerInHub();
         installed = true;
-        clearInterval(boot);
       }
+      // czekamy też, aż gra poda postać – wtedy wczytujemy jej własną aurę (jeśli zapisana)
+      if (detectChar()) { clearInterval(boot); UI.sync(); }
+      else if (Date.now() - started > 90000) clearInterval(boot);
     } catch (e) {
       console.warn(LOG, 'start', e);
       clearInterval(boot);
