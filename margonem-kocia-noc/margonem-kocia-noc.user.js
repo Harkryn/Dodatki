@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Margonem – Kocia Noc
 // @namespace    https://github.com/Harkryn/Dodatki
-// @version      1.8.1
+// @version      1.9.0
 // @description  Czarny, elegancki motyw z kotami i subtelnymi fioletowymi akcentami dla nowego interfejsu Margonem (NI). Ekran wczytywania, efekt legendy, kula HP w kształcie kociej łapki. Zmienia wyłącznie wygląd UI.
 // @match        https://*.margonem.pl/*
 // @match        https://margonem.pl/*
@@ -12,6 +12,8 @@
 // @grant        GM_addStyle
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        unsafeWindow
+// @require      https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-centrum/centrum-dodatkow.js?v=3
 // @updateURL    https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-kocia-noc/margonem-kocia-noc.user.js
 // @downloadURL  https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-kocia-noc/margonem-kocia-noc.user.js
 // @supportURL   https://github.com/Harkryn/Dodatki
@@ -1595,16 +1597,30 @@ ${P} #GAME_CANVAS, ${P} .item .highlight { filter: none !important; }
     LOG(isAnim() ? 'koty wróciły' : 'koty poszły spać');
   }
 
+  // Własny przycisk-kotek zastąpiło wspólne okno „Dodatki” (przycisk-widżet na pasku gry).
+  const HUBW = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
+  let hubRegistered = false;
+  function registerInHub() {
+    if (hubRegistered) return;
+    hubRegistered = true;
+    (HUBW.MargonemDodatki = HUBW.MargonemDodatki || { queue: [], register(d) { this.queue.push(d); } }).register({
+      id: 'kocia-noc', group: 'Motywy wyglądu', exclusive: 'theme', order: 51, icon: '☾',
+      name: 'Kocia Noc',
+      description: 'Czarny motyw z kotami, fioletowe akcenty, łapka HP i kocie oczy przy legendzie.',
+      isEnabled: () => isEnabled(),
+      setEnabled: (on) => { if (!!on !== isEnabled()) toggleTheme(); },
+      renderSettings(box) {
+        const ui = HUBW.MargonemDodatki.ui;
+        box.append(
+          ui.check('Kocie animacje (kot, oczy, puls kuli HP)', () => isAnim(), (v) => { if (v !== isAnim()) toggleAnim(); }),
+          ui.button('Podgląd efektu legendy', () => playLegend(true)),
+          ui.note('Skróty: Alt+T – motyw, Alt+K – animacje, Alt+L – podgląd legendy.'));
+      }
+    });
+  }
+
   function createToggle() {
-    if (document.getElementById('mkn-toggle') || !document.body) return;
-    const btn = document.createElement('button');
-    btn.id = 'mkn-toggle';
-    btn.type = 'button';
-    btn.setAttribute('aria-label', 'Przełącz motyw Kocia Noc');
-    btn.addEventListener('mousedown', (e) => e.stopPropagation()); // kliknięcie nie trafia do gry
-    btn.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); toggleTheme(); });
-    document.body.appendChild(btn);
-    applyState();
+    registerInHub();
   }
 
   function onKey(e) {

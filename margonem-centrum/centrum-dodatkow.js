@@ -2,8 +2,11 @@
  * Centrum dodatków Margonem – wspólne UI dla dodatków z repozytorium Harkryn/Dodatki.
  *
  * Dołączane do każdego dodatku przez @require, np.:
- *   // @require https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-centrum/centrum-dodatkow.js?v=1
+ *   // @require https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-centrum/centrum-dodatkow.js?v=3
  * Niezależnie od liczby dodatków centrum powstaje tylko raz (pierwszy wczytany dodatek je tworzy, kolejne się rejestrują).
+ * Stan centrum leży na prawdziwym oknie strony (unsafeWindow), więc dodatki z uprawnieniami GM_* (piaskownica
+ * Tampermonkeya, np. motywy) i bez nich (@grant none) trafiają do tego samego okna „Dodatki”.
+ * Nowsza wersja centrum przejmuje starszą (np. z pamięci podręcznej Tampermonkeya innego dodatku).
  *
  * Przycisk „Dodatki” jest prawdziwym widżetem gry (Engine.widgetManager.addKeyToDefaultWidgetSet – ścieżka gry
  * dla dodatków): można go przeciągnąć w dowolne miejsce na paskach widżetów jak każdy inny przycisk, a gra
@@ -15,18 +18,29 @@
  *     isEnabled: () => bool, setEnabled: (bool) => void,
  *     renderSettings: (container) => void,   // ustawienia rysowane w panelu centrum (opcjonalnie)
  *     openSettings: () => void,              // albo: własne okno ustawień dodatku (opcjonalnie)
- *     order: number                          // kolejność na liście (opcjonalnie)
+ *     order: number,                         // kolejność na liście (opcjonalnie)
+ *     group: 'Motywy wyglądu',               // sekcja w oknie (domyślnie „Dodatki”)
+ *     exclusive: 'theme',                    // w obrębie tej samej wartości może być włączony tylko jeden dodatek
+ *     expanded: true                         // ustawienia rozwinięte przy pierwszym pokazaniu (opcjonalnie)
  *   });
+ * Kontrolki do renderSettings: MargonemDodatki.ui.check / select / color / button / note (wyglądają jak reszta okna).
  */
 (function () {
   'use strict';
 
-  const W = window;
-  const HUB_VERSION = 1;
+  // prawdziwe okno strony – wspólne dla wszystkich dodatków, także tych z piaskownicy Tampermonkeya
+  const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
+  const HUB_VERSION = 3;
   const KEY = 'mg-dodatki';                     // nazwa widżetu w grze
   const prev = W.MargonemDodatki;
-  if (prev && prev.hubVersion >= HUB_VERSION) return;          // centrum już działa
-  const queued = prev && Array.isArray(prev.queue) ? prev.queue.slice() : [];
+  if (prev && prev.hubVersion >= HUB_VERSION) return;          // centrum (ta albo nowsza wersja) już działa
+  // przejęcie: kolejka z rejestracji przed startem centrum albo lista dodatków starszej wersji
+  let queued = [];
+  if (prev && Array.isArray(prev.queue)) queued = prev.queue.slice();
+  else if (prev && typeof prev.list === 'function') { try { queued = prev.list(); } catch (e) { queued = []; } }
+  if (prev && typeof prev.dispose === 'function') { try { prev.dispose(); } catch (e) { /* ignore */ } }
+  ['mgd-panel', 'mgd-style', 'mgd-fallback'].forEach((id) => { const n = document.getElementById(id); if (n) n.remove(); });
+  const timers = [];
 
   const ICON = "data:image/svg+xml," + encodeURIComponent(
     "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'>" +
@@ -69,6 +83,10 @@
 #mgd-panel .mgd-item.mgd-expanded .mgd-set{display:block}
 #mgd-panel .mgd-off .mgd-name,#mgd-panel .mgd-off .mgd-ico{opacity:.55}
 #mgd-panel .mgd-empty{padding:12px;color:#a8977c;text-align:center}
+#mgd-panel .mgd-sec{margin:6px 2px 5px;padding-bottom:3px;border-bottom:1px solid #4a3a22;color:#d8b26a;font-size:10.5px;font-weight:bold;letter-spacing:.08em;text-transform:uppercase}
+#mgd-panel .mgd-sec span{float:right;color:#8a7b64;font-weight:normal;letter-spacing:0;text-transform:none}
+#mgd-panel input[type=color]{width:34px;height:22px;padding:1px;border:1px solid #5a4528;border-radius:3px;background:#0f0c09}
+#mgd-panel .mgd-btns{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
 #mgd-panel .mgd-foot{padding:6px 9px 8px;border-top:1px solid #3a2e1e;font-size:10.5px;color:#8a7b64}
 /* Kontrolki dla ustawień rysowanych przez dodatki */
 #mgd-panel .mgd-field{display:flex;align-items:center;gap:7px;margin:5px 0}
@@ -83,8 +101,8 @@
 #mgd-panel .mgd-btn:hover{border-color:#c9a35a;color:#fff}`;
 
   const addons = [];
-  let panel = null, list = null, widgetReady = false, fallbackBtn = null;
-  const expanded = new Set();
+  let panel = null, list = null, widgetReady = false, fallbackBtn = null, disposed = false;
+  const expanded = new Set(), seenExpanded = new Set();
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -168,7 +186,22 @@
       row.appendChild(b); box.appendChild(row); list.appendChild(box);
     }
     if (!addons.length) { list.appendChild(el('div', 'mgd-empty', 'Brak zarejestrowanych dodatków.')); return; }
-    for (const a of addons) {
+    const groups = [];                                         // sekcje w kolejności: Dodatki, potem pozostałe (np. Motywy wyglądu)
+    for (const a of addons) { const g = a.group || 'Dodatki'; if (!groups.includes(g)) groups.push(g); }
+    groups.sort((x, y) => (x === 'Dodatki' ? -1 : y === 'Dodatki' ? 1 : 0));
+    for (const g of groups) {
+      const members = addons.filter((a) => (a.group || 'Dodatki') === g);
+      if (groups.length > 1) {
+        const sec = el('div', 'mgd-sec', g);
+        if (members.some((a) => a.exclusive)) sec.appendChild(el('span', null, 'aktywny jeden naraz'));
+        list.appendChild(sec);
+      }
+      members.forEach(renderItem);
+    }
+  }
+
+  function renderItem(a) {
+    {
       const item = el('div', 'mgd-item');
       const on = !!safe(() => a.isEnabled ? a.isEnabled() : true, a.id + '.isEnabled', true);
       if (!on) item.classList.add('mgd-off');
@@ -192,7 +225,17 @@
         const sw = el('button', 'mgd-sw'); sw.type = 'button';
         sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', String(on));
         sw.title = on ? 'Wyłącz dodatek' : 'Włącz dodatek';
-        sw.addEventListener('click', () => { safe(() => a.setEnabled(!on), a.id + '.setEnabled'); render(); });
+        sw.addEventListener('click', () => {
+          if (!on && a.exclusive) {                            // włączenie motywu wyłącza pozostałe z tej grupy
+            for (const b of addons) {
+              if (b !== a && b.exclusive === a.exclusive && b.setEnabled && safe(() => b.isEnabled(), b.id + '.isEnabled', false)) {
+                safe(() => b.setEnabled(false), b.id + '.setEnabled');
+              }
+            }
+          }
+          safe(() => a.setEnabled(!on), a.id + '.setEnabled');
+          render();
+        });
         row.appendChild(sw);
       }
       item.appendChild(row);
@@ -228,6 +271,7 @@
       WM.addKeyToDefaultWidgetSet(KEY, free.slot, free.container, 'Dodatki', 'violet', () => hub.toggle());
       set[KEY].default = true;                     // bez zapisanej pozycji gra stawia go w pierwszym wolnym miejscu
     }
+    set[KEY].clb = () => hub.toggle();             // po przejęciu starszej wersji kliknięcie trafia do tej
     if (isRemoved()) return true;                  // usunięty przez gracza – nie odtwarzamy na siłę
     if (!widgetEl()) WM.rebuildWidgetButtons();
     return !!widgetEl();
@@ -260,6 +304,7 @@
   function boot() {
     const t0 = Date.now();
     const iv = setInterval(() => {
+      if (disposed) { clearInterval(iv); return; }
       safe(() => {
         buildPanel();
         if (!widgetReady) widgetReady = installWidget();
@@ -268,7 +313,7 @@
           syncButtons();
           // gra przebudowuje paski (zmiana rozdzielczości, reset, Edit/Delete) – rejestr ma nasz widżet, więc wraca sam;
           // co 2 s pilnujemy tylko stanu: widżet albo przycisk zapasowy
-          setInterval(() => safe(syncButtons, 'widget-watch'), 2000);
+          timers.push(setInterval(() => safe(syncButtons, 'widget-watch'), 2000));
         } else if (Date.now() - t0 > 20000 && W.Engine) {
           installFallback();                         // brak pasków widżetów – pływający przycisk awaryjny (dalej próbujemy widżet)
           if (Date.now() - t0 > 180000) clearInterval(iv);
@@ -284,6 +329,7 @@
     hubVersion: HUB_VERSION,
     register(def) {
       if (!def || !def.id) return;
+      if (def.expanded && !seenExpanded.has(def.id)) { seenExpanded.add(def.id); expanded.add(def.id); }
       const i = addons.findIndex((a) => a.id === def.id);
       if (i >= 0) addons[i] = def; else addons.push(def);
       addons.sort((a, b) => (a.order || 0) - (b.order || 0));
@@ -300,7 +346,51 @@
     toggle() { if (hub.isOpen()) hub.close(); else hub.open(); },
     isOpen() { return !!(panel && panel.classList.contains('mgd-open')); },
     anchorRect,
-    list: () => addons.slice()
+    list: () => addons.slice(),
+    /** Wyłączenie tej wersji centrum (używane, gdy przejmuje ją nowsza). */
+    dispose() {
+      disposed = true;
+      timers.forEach(clearInterval);
+      ['mgd-panel', 'mgd-style', 'mgd-fallback'].forEach((id) => { const n = document.getElementById(id); if (n) n.remove(); });
+      panel = null; list = null; fallbackBtn = null;
+    },
+    /** Kontrolki do renderSettings – wyglądają jak reszta okna „Dodatki”. Każda zwraca element do dodania. */
+    ui: {
+      check(label, get, setv) {
+        const c = el('label', 'mgd-check'), cb = el('input'); cb.type = 'checkbox';
+        cb.checked = !!safe(get, 'ui.check', false);
+        cb.addEventListener('change', () => safe(() => setv(cb.checked), 'ui.check'));
+        c.append(cb, document.createTextNode(label));
+        return c;
+      },
+      select(label, options, get, setv) {
+        const f = el('label', 'mgd-field'); f.appendChild(el('span', null, label));
+        const s = el('select');
+        options.forEach((o) => { const op = el('option', null, o.label); op.value = o.value; s.appendChild(op); });
+        s.value = safe(get, 'ui.select', '');
+        s.addEventListener('change', () => safe(() => setv(s.value), 'ui.select'));
+        f.appendChild(s);
+        return f;
+      },
+      color(label, get, setv, resetLabel, reset) {
+        const f = el('label', 'mgd-field'); f.appendChild(el('span', null, label));
+        const inp = el('input'); inp.type = 'color'; inp.value = safe(get, 'ui.color', '#ffffff');
+        inp.addEventListener('change', () => safe(() => setv(inp.value), 'ui.color'));
+        f.appendChild(inp);
+        if (reset) {
+          const b = el('button', 'mgd-btn', resetLabel || 'Domyślny'); b.type = 'button';
+          b.addEventListener('click', (e) => { e.preventDefault(); safe(reset, 'ui.color.reset'); inp.value = safe(get, 'ui.color', inp.value); });
+          f.appendChild(b);
+        }
+        return f;
+      },
+      button(label, fn) {
+        const b = el('button', 'mgd-btn', label); b.type = 'button';
+        b.addEventListener('click', () => safe(fn, 'ui.button'));
+        return b;
+      },
+      note(text) { return el('div', 'mgd-note', text); }
+    }
   };
   W.MargonemDodatki = hub;
   queued.forEach((d) => hub.register(d));

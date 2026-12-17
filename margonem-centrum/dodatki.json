@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "addons": [
+    {
+      "id": "legendary-frame-plus",
+      "name": "Legendary Frame Plus",
+      "description": "Ramka i efekty żywiołów wokół ekranu, gdy wypadnie przedmiot legendarny.",
+      "path": "legendary-frame-plus/legendary-frame-plus.user.js",
+      "group": "Dodatki"
+    },
+    {
+      "id": "aury",
+      "name": "Aury postaci",
+      "description": "Pixel-artowe aury wokół Twojej postaci (17 do wyboru).",
+      "path": "margonem-aury/margonem-aury.user.js",
+      "group": "Dodatki"
+    },
+    {
+      "id": "kocia-noc",
+      "name": "Kocia Noc",
+      "description": "Czarny motyw z kotami i fioletowymi akcentami.",
+      "path": "margonem-kocia-noc/margonem-kocia-noc.user.js",
+      "group": "Motywy wyglądu",
+      "exclusive": "theme"
+    },
+    {
+      "id": "dark-gothic",
+      "name": "Dark Gothic",
+      "description": "Spękany kamień z runami, maski demonów, runiczna kula HP.",
+      "path": "margonem-dark-gothic/dark-gothic.user.js",
+      "group": "Motywy wyglądu",
+      "exclusive": "theme"
+    },
+    {
+      "id": "violet-void",
+      "name": "Fioletowa Pustka",
+      "description": "Prawie czarny interfejs, ramy z wulkanicznego szkła, fioletowa kula HP.",
+      "path": "margonem-violet-void/margonem-violet-void.user.js",
+      "group": "Motywy wyglądu",
+      "exclusive": "theme"
+    },
+    {
+      "id": "tamahagane",
+      "name": "Tamahagane",
+      "description": "Hartowana stal z żarzącymi się pęknięciami, tsuba i płynny żar w kuli HP.",
+      "path": "margonem-tamahagane/margonem-tamahagane.user.js",
+      "group": "Motywy wyglądu",
+      "exclusive": "theme"
+    },
+    {
+      "id": "nocny-kot",
+      "name": "Nocny Kot",
+      "description": "Minimalistyczny czarny motyw z kreskówkowymi kotami.",
+      "path": "margonem-nocny-kot/margonem-nocny-kot.user.js",
+      "group": "Motywy wyglądu",
+      "exclusive": "theme"
+    },
+    {
+      "id": "forum-modern",
+      "name": "Forum – Nowy Wygląd",
+      "description": "Nowoczesny wygląd forum Margonem (działa na stronie forum).",
+      "path": "margonem-forum-modern/margonem-forum-modern.user.js",
+      "group": "Forum"
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Margonem – Tamahagane
 // @namespace    https://github.com/Harkryn/Dodatki
-// @version      2.24.2
+// @version      2.25.0
 // @description  Motyw nowego interfejsu (NI) z hartowanej stali tamahagane: żelazo z żarzącymi się pęknięciami, czarny lakier, tsuba i płynny żar. Tylko wygląd – bez zmian w logice gry.
 // @author       Harkryn
 // @match        https://*.margonem.pl/*
@@ -12,6 +12,8 @@
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
 // @grant        GM_getResourceURL
+// @grant        unsafeWindow
+// @require      https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-centrum/centrum-dodatkow.js?v=3
 // @resource     tmgLiquid https://raw.githubusercontent.com/Harkryn/Dodatki/main/assets/tamahagane/ciecz-orba.webp
 // @resource     tmgBar    https://raw.githubusercontent.com/Harkryn/Dodatki/main/assets/tamahagane/pasek-tlo.webp
 // @resource     tmgSlot   https://raw.githubusercontent.com/Harkryn/Dodatki/main/assets/tamahagane/ramka-slotu.webp
@@ -2003,20 +2005,32 @@ html.${ON}:not(.${FX}) #tmg-toggle { filter: saturate(.4); }
     toast(effects() ? 'Efekty (żar, popiół, mgła): włączone' : 'Efekty (żar, popiół, mgła): wyłączone');
   };
 
+  // Przycisk-tsubę zastąpiło wspólne okno „Dodatki” (przycisk-widżet na pasku gry); zostaje tylko dymek z komunikatami.
   const addToggleButton = () => {
-    if (document.getElementById('tmg-toggle') || !document.body) return;
-    const b = document.createElement('button');
-    b.id = 'tmg-toggle';
-    b.type = 'button';
-    b.title = 'Tamahagane – klik: włącz/wyłącz motyw (Ctrl+Alt+H)\nPrawy klik: efekty żaru, popiołu i mgły (Ctrl+Alt+P)\nShift+klik: kolor legendy (Ctrl+Alt+L)\nAlt+klik: górna ramka (Ctrl+Alt+R)';
-    b.setAttribute('aria-label', 'Przełącz motyw Tamahagane');
-    b.addEventListener('click', (e) => { e.stopPropagation(); if (e.shiftKey) openLegPicker(); else if (e.altKey) openPlatePicker(); else toggle(); });
-    b.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); toggleFx(); });
+    if (document.getElementById('tmg-toast') || !document.body) return;
     const t = document.createElement('div');
     t.id = 'tmg-toast';
     t.setAttribute('role', 'status');
-    document.body.append(b, t);
+    document.body.append(t);
   };
+  const HUBW = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
+  (HUBW.MargonemDodatki = HUBW.MargonemDodatki || { queue: [], register(d) { this.queue.push(d); } }).register({
+    id: 'tamahagane', group: 'Motywy wyglądu', exclusive: 'theme', order: 53, icon: '⚔',
+    name: 'Tamahagane',
+    description: 'Hartowana stal: żelazo z żarzącymi się pęknięciami, czarny lakier, płynny żar w kuli HP.',
+    isEnabled: () => enabled(),
+    setEnabled: (on) => { if (!!on !== enabled()) toggle(); },
+    renderSettings(box) {
+      const ui = HUBW.MargonemDodatki.ui;
+      box.append(
+        ui.check('Efekty żaru, popiołu i mgły', () => effects(), (v) => { if (v !== effects()) toggleFx(); }),
+        ui.select('Górna ramka', Object.entries(PLATES).map(([value, p]) => ({ value, label: p.label })), () => plateName(), (v) => setPlate(v)),
+        ui.color('Kolor legendy', () => hex(rarityColors().leg),
+          (v) => { set(KEY_LEG, v); refreshLeg(); toast('Kolor legendy: ' + v); },
+          'Domyślny', () => { set(KEY_LEG, ''); refreshLeg(); toast('Kolor legendy: domyślny'); }),
+        ui.note('Skróty: Ctrl+Alt+H – motyw, Ctrl+Alt+P – efekty, Ctrl+Alt+L – kolor legendy, Ctrl+Alt+R – górna ramka.'));
+    }
+  });
 
   // Wybór koloru legendarnych tooltipów: próbnik koloru + „Domyślny” (wraca do pomarańczu). Ustawienia gry nie zmieniają
   // kolorów rang. Zmiana od razu przelicza legendarne przebarwienia (z pamięci podręcznej, jeśli już były).

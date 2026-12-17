@@ -2,7 +2,7 @@
 // @name         Margonem – Fioletowa Pustka (Violet Void)
 // @namespace    https://github.com/Harkryn/Dodatki
 // @author       Harkryn
-// @version      1.33.1
+// @version      1.34.0
 // @description  Mroczny motyw interfejsu Margonem: prawie czarne panele z grafitowymi krawędziami, fiolet pustki tylko jako akcent (cienkie linie, stany aktywne, focus, najechanie). Tylko wygląd UI – mapa, sprite'y i logika gry bez zmian. Tylko nowy interfejs (NI); na starym (SI) skrypt nic nie robi.
 // @match        https://*.margonem.pl/*
 // @match        https://margonem.pl/*
@@ -16,6 +16,8 @@
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
 // @grant        GM_getResourceURL
+// @grant        unsafeWindow
+// @require      https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-centrum/centrum-dodatkow.js?v=3
 // @resource     vvFrame      https://raw.githubusercontent.com/Harkryn/Dodatki/main/assets/violet-void/frame.webp
 // @resource     vvTitlePlate https://raw.githubusercontent.com/Harkryn/Dodatki/main/assets/violet-void/title-plate.webp
 // @resource     vvTitleGem   https://raw.githubusercontent.com/Harkryn/Dodatki/main/assets/violet-void/title-gem.webp
@@ -1495,19 +1497,27 @@ html:not(.${ON}) #vv-toggle { filter: grayscale(1); opacity: .35; }
     return document.querySelector(DETECT_NI) ? 'ni' : null;
   };
 
+  // Własny przycisk zastąpiło wspólne okno „Dodatki” (przycisk-widżet na pasku gry); zostaje tylko dymek z komunikatami.
   const addToggleButton = () => {
-    if (document.getElementById('vv-toggle') || !document.body) return;
-    const b = document.createElement('button');
-    b.id = 'vv-toggle';
-    b.type = 'button';
-    b.title = 'Fioletowa Pustka – klik: włącz/wyłącz (Ctrl+Alt+V)\nPrawy klik: intensywność świecenia (Ctrl+Alt+I)';
-    b.setAttribute('aria-label', 'Przełącz motyw Fioletowa Pustka');
-    b.addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
-    b.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); cycleGlow(); });
+    if (document.getElementById('vv-toast') || !document.body) return;
     const t = document.createElement('div');
     t.id = 'vv-toast';
-    document.body.append(b, t);
+    document.body.append(t);
   };
+  const HUBW = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
+  (HUBW.MargonemDodatki = HUBW.MargonemDodatki || { queue: [], register(d) { this.queue.push(d); } }).register({
+    id: 'violet-void', group: 'Motywy wyglądu', exclusive: 'theme', order: 54, icon: '◈',
+    name: 'Fioletowa Pustka',
+    description: 'Prawie czarny interfejs, ramy z wulkanicznego szkła, animowana kula HP.',
+    isEnabled: () => enabled(),
+    setEnabled: (on) => { if (!!on !== enabled()) toggle(); },
+    renderSettings(box) {
+      const ui = HUBW.MargonemDodatki.ui;
+      box.append(
+        ui.select('Świecenie', GLOWS.map((g) => ({ value: g, label: GLOW_LABEL[g] })), () => glow(), (v) => { set(KEY_GLOW, v); apply(); toast(`Świecenie: ${GLOW_LABEL[v]}`); }),
+        ui.note('Skróty: Ctrl+Alt+V – motyw, Ctrl+Alt+I – świecenie.'));
+    }
+  });
 
   /* --- animacja wokół kuli HP (wideo) ---
      Gra potrafi przebudować dolny panel, więc wideo jest pilnowane przez obserwator z debounce.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Margonem – Dark Gothic Theme
 // @namespace    https://github.com/Harkryn/Dodatki
-// @version      3.12.1
+// @version      3.13.0
 // @description  Mroczny, spójny motyw interfejsu Margonem z własnych grafik: spękany kamień z wytartymi runami, poniszczone maski demonów, runiczny pierścień kuli HP (animowany), stłumiona czerwień. Tylko wygląd – bez zmian w logice gry.
 // @author       Harkryn
 // @match        https://*.margonem.pl/*
@@ -11,6 +11,8 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
+// @grant        unsafeWindow
+// @require      https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-centrum/centrum-dodatkow.js?v=3
 // @downloadURL  https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-dark-gothic/dark-gothic.user.js
 // @updateURL    https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-dark-gothic/dark-gothic.user.js
 // ==/UserScript==
@@ -1017,4 +1019,18 @@ ${R} .scrollbar-wrapper .handle { background: linear-gradient(90deg, #1d191b, #3
       toggle();
     }
   }, true);
+
+  // Wspólne okno „Dodatki” (przycisk-widżet na pasku gry): włącznik + podgląd legendy.
+  const HUBW = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
+  (HUBW.MargonemDodatki = HUBW.MargonemDodatki || { queue: [], register(d) { this.queue.push(d); } }).register({
+    id: 'dark-gothic', group: 'Motywy wyglądu', exclusive: 'theme', order: 50, icon: '✠',
+    name: 'Dark Gothic',
+    description: 'Spękany kamień z runami, maski demonów, runiczny pierścień kuli HP.',
+    isEnabled: () => enabled,
+    setEnabled: (on) => { if (!!on !== enabled) toggle(); },
+    renderSettings(box) {
+      const ui = HUBW.MargonemDodatki.ui;
+      box.append(ui.button('Podgląd efektu legendy', () => burnEyes(true)), ui.note('Skróty: Ctrl+Alt+G – włącz / wyłącz, Ctrl+Alt+L – podgląd legendy.'));
+    }
+  });
 })();

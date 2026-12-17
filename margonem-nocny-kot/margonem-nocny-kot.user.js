@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Margonem – Nocny Kot
 // @namespace    https://github.com/Harkryn/Dodatki
-// @version      1.7.1
+// @version      1.8.0
 // @description  Minimalistyczny czarny motyw nowego interfejsu (NI) z kreskówkowymi kotami; fiolet tylko jako akcent. Tylko wygląd – bez zmian w logice gry.
 // @author       Harkryn
 // @match        https://*.margonem.pl/*
@@ -12,6 +12,8 @@
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
 // @grant        GM_getResourceURL
+// @grant        unsafeWindow
+// @require      https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-centrum/centrum-dodatkow.js?v=3
 // @resource     nktChatCat   https://raw.githubusercontent.com/Harkryn/Dodatki/main/assets/nocny-kot/spiacy-kot.png
 // @resource     nktTail      https://raw.githubusercontent.com/Harkryn/Dodatki/main/assets/nocny-kot/ogonek.png
 // @resource     nktPaw       https://raw.githubusercontent.com/Harkryn/Dodatki/main/assets/nocny-kot/odcisk.png
@@ -1123,20 +1125,29 @@ html:not(.${ON}) #nkt-toggle { filter: grayscale(1); opacity: .35; }
     if (p.classList.contains('show')) p.querySelector('input').focus();
   };
 
+  // Własny przycisk zastąpiło wspólne okno „Dodatki” (przycisk-widżet na pasku gry); zostaje tylko dymek z komunikatami.
   const addToggleButton = () => {
-    if (document.getElementById('nkt-toggle') || !document.body) return;
-    const b = document.createElement('button');
-    b.id = 'nkt-toggle';
-    b.type = 'button';
-    b.title = 'Nocny Kot – klik: włącz/wyłącz motyw (Ctrl+Alt+N)\nPrawy klik: ustawienia (animacje, kolor łapki HP)';
-    b.setAttribute('aria-label', 'Przełącz motyw Nocny Kot');
-    b.addEventListener('click', (e) => { e.stopPropagation(); if (e.shiftKey) openPanel(); else toggle(); });
-    b.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); openPanel(); });
+    if (document.getElementById('nkt-toast') || !document.body) return;
     const t = document.createElement('div');
     t.id = 'nkt-toast';
     t.setAttribute('role', 'status');
-    document.body.append(b, t);
+    document.body.append(t);
   };
+  const HUBW = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
+  (HUBW.MargonemDodatki = HUBW.MargonemDodatki || { queue: [], register(d) { this.queue.push(d); } }).register({
+    id: 'nocny-kot', group: 'Motywy wyglądu', exclusive: 'theme', order: 52, icon: '✧',
+    name: 'Nocny Kot',
+    description: 'Minimalistyczna czerń z kreskówkowymi kotami i fioletowym akcentem.',
+    isEnabled: () => enabled(),
+    setEnabled: (on) => { if (!!on !== enabled()) toggle(); },
+    renderSettings(box) {
+      const ui = HUBW.MargonemDodatki.ui;
+      box.append(
+        ui.check('Kocie animacje', () => animOn(), (v) => { if (v !== animOn()) toggleAnim(); }),
+        ui.select('Łapka HP', [{ value: 'violet', label: 'fioletowa' }, { value: 'red', label: 'czerwona' }], () => hpColor(), (v) => setHpColor(v)),
+        ui.note('Skróty: Ctrl+Alt+N – motyw, Ctrl+Alt+M – animacje. Animacje są zawsze wyłączone, gdy system prosi o ograniczenie ruchu.'));
+    }
+  });
 
   /* ─────────────────────────────────────────────────────────────────────────
    * KOCIE DETALE – tworzenie i ustawianie (debounce; tylko odczyt położenia elementów gry, bez zmian w nich)
