@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Margonem – Aury postaci
 // @namespace    https://github.com/Harkryn/Dodatki
-// @version      2.8.0
+// @version      2.8.1
 // @description  Kosmetyczne aury pixel-art wokół Twojej postaci w nowym interfejsie (NI): 17 aur (magia, ogień, lód, żywioły) i ślad cienia. Ustawienia we wspólnym oknie „Dodatki” (przycisk-widżet na pasku gry). Tylko po stronie klienta – niczego nie zmienia w logice gry.
 // @author       Harkryn
 // @match        https://*.margonem.pl/*
@@ -36,7 +36,7 @@
 
   const W = window;
   if (W.__mgaAury) return;                    // druga kopia skryptu – nic nie rób
-  const VERSION = '2.8.0';
+  const VERSION = '2.8.1';
   const LOG = '[Aury]';
   const STORE_KEY = 'mga-settings-v1';
   const TAU = Math.PI * 2;
@@ -799,46 +799,60 @@
     };
   }
 
-  /** Chmura burzowa: kłęby (koła) + erozja szumem fbm, cieniowanie od jasnego wierzchu do ciemnego spodu,
-   *  błysk piorunu rozświetla ją od środka (najmocniej w miejscu fx). Bufor odświeżany najwyżej 30×/s. */
+  /** Chmura burzowa w stylu pixel-art (jak grafiki gry): kłęby cieniowane jak kule światłem z lewej góry, 5 twardych
+   *  tonów, przednie kłęby nachodzą na tylne (widać rąbki), ciemny spód i kontur. Błysk piorunu rozjaśnia ją od środka
+   *  (najmocniej w miejscu fx). Bufor odświeżany najwyżej 30×/s. */
   const StormCloud = (() => {
-    const CW = 54, CH = 26, CX = 27, CY = 15;
+    const CW = 58, CH = 28, CX = 29, CY = 16;
     const cv = document.createElement('canvas'); cv.width = CW; cv.height = CH;
     const cctx = cv.getContext('2d');
     let img = null, lastT = -1, lastF = -1;
-    const TOP = hex01('#aab6d2'), MID = hex01('#465276'), LOW = hex01('#121829'), LIT = hex01('#eef6ff');
-    const B = [[-15, 3, 6.5], [-8, -1, 8], [1, -4, 9.5], [10, -1.5, 8.5], [17, 3, 6], [0, 3, 9.5]];
+    const TONES = ['#232944', '#3b4570', '#606d9a', '#95a2c7', '#d2daee', '#f6f9ff'].map((h) => rgba(h));
+    const OUTLINE = rgba('#11152a');
+    // [u, v, r, przód?] – tylny rząd wyższych kopuł i przedni rząd niższych kłębów
+    const B = [[-9, -3, 7, 0], [1, -6, 9, 0], [11, -3, 7.5, 0], [-16, 2, 5.5, 1], [-6, 2, 7, 1], [5, 2, 7.5, 1], [16, 2, 5.5, 1]];
+    const mask = new Uint8Array(CW * CH);
     function render(t, fl, fx) {
       if (t - lastT < 1 / 30 && t >= lastT && Math.abs(fl - lastF) < 0.04) return cv;
       lastT = t; lastF = fl;
       if (!img) img = cctx.createImageData(CW, CH);
       const d = img.data;
-      d.fill(0);
+      d.fill(0); mask.fill(0);
       const bx = [], by = [];
-      for (let i = 0; i < B.length; i++) { bx.push(B[i][0] + Math.sin(t * 0.5 + i) * 0.9); by.push(B[i][1] + Math.cos(t * 0.7 + i * 1.7) * 0.6); }
+      for (let i = 0; i < B.length; i++) { bx.push(B[i][0] + Math.sin(t * 0.35 + i * 1.3) * 0.6); by.push(B[i][1] + Math.cos(t * 0.45 + i * 1.7) * 0.4); }
       for (let y = 0; y < CH; y++) {
         const v = y - CY;
+        if (v > 7) break;                                     // płaski spód
         for (let x = 0; x < CW; x++) {
           const u = x - CX;
-          let dens = 0;
+          const wob = (noise2(u * 0.35 + t * 0.25, v * 0.35) - 0.5) * 0.16;   // lekko nierówny brzeg
+          let best = -1, bq = 0, front = 0;
           for (let i = 0; i < B.length; i++) {
-            const dx = u - bx[i], dy = (v - by[i]) * 1.15, q = 1 - Math.sqrt(dx * dx + dy * dy) / B[i][2];
-            if (q > dens) dens = q;
+            const dx = u - bx[i], dy = (v - by[i]) * 1.1, q = 1 - Math.sqrt(dx * dx + dy * dy) / B[i][2] + wob;
+            if (q <= 0) continue;
+            // przedni kłąb zasłania tylny; w obrębie rzędu wygrywa „bliższy środek”
+            if (best < 0 || B[i][3] > front || (B[i][3] === front && q > bq)) { best = i; bq = q; front = B[i][3]; }
           }
-          if (v > 4) dens -= (v - 4) * 0.22;                 // płaskawy spód
-          if (dens < -0.1) continue;                         // bez oderwanych strzępków
-          const n = fbm(u * 0.16 + t * 0.35, v * 0.2 - t * 0.12, 4);
-          const dd = dens + (n - 0.5) * 0.6;
-          if (dd <= 0.02) continue;
-          const a = sstep(0.02, 0.22, dd);
-          const s = clamp(clamp((v + 9) / 16, 0, 1) * 0.85 + (0.55 - n) * 0.6 - dd * 0.15, 0, 1);
-          let c = s < 0.5 ? mix3(TOP, MID, s * 2) : mix3(MID, LOW, (s - 0.5) * 2);
-          if (fl > 0.01) {
-            const f = fl * (0.35 + 0.65 * Math.exp(-((u - fx) * (u - fx)) / 98)) * (0.45 + 0.55 * n);
-            c = mix3(c, LIT, clamp(f, 0, 1) * 0.9);
+          if (best < 0) continue;
+          const k = y * CW + x;
+          mask[k] = 1;
+          const r = B[best][2], nx = (u - bx[best]) / r, ny = (v - by[best]) * 1.1 / r;
+          let l = 0.42 - 0.42 * nx - 0.78 * ny;                  // światło z lewej góry
+          if (!front) l -= 0.16;                                 // tylny rząd w cieniu przedniego
+          l -= clamp((v - 1) / 6, 0, 1) * 0.32;                  // ciemny spód
+          if (fl > 0.01) l += fl * (0.35 + 0.65 * Math.exp(-((u - fx) * (u - fx)) / 80)) * 0.62;
+          const ti = l > 1.08 ? 5 : l > 0.84 ? 4 : l > 0.6 ? 3 : l > 0.36 ? 2 : l > 0.14 ? 1 : 0;
+          const c = TONES[ti], o = k * 4;
+          d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255;
+        }
+      }
+      for (let y = 0; y < CH; y++) {                            // kontur 1 px
+        for (let x = 0; x < CW; x++) {
+          const k = y * CW + x;
+          if (mask[k]) continue;
+          if ((x > 0 && mask[k - 1]) || (x < CW - 1 && mask[k + 1]) || (y > 0 && mask[k - CW]) || (y < CH - 1 && mask[k + CW])) {
+            const o = k * 4; d[o] = OUTLINE[0]; d[o + 1] = OUTLINE[1]; d[o + 2] = OUTLINE[2]; d[o + 3] = 235;
           }
-          const o = (y * CW + x) * 4;
-          d[o] = c[0] * 255; d[o + 1] = c[1] * 255; d[o + 2] = c[2] * 255; d[o + 3] = a * 245;
         }
       }
       cctx.putImageData(img, 0, 0);
