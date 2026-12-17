@@ -13,7 +13,7 @@ Ramka i efekty żywiołów wokół ekranu, gdy wypadnie przedmiot legendarny.
 [Zainstaluj](https://github.com/Harkryn/Dodatki/raw/main/legendary-frame-plus/legendary-frame-plus.user.js)
 
 ### Aury postaci
-17 pixel-artowych aur wokół Twojej postaci (magia, ogień, lód, żywioły).
+16 pixel-artowych aur wokół Twojej postaci (magia, ogień, lód, żywioły).
 
 [Zainstaluj](https://github.com/Harkryn/Dodatki/raw/main/margonem-aury/margonem-aury.user.js)
 
