@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Margonem – Tamahagane
 // @namespace    https://github.com/Harkryn/Dodatki
-// @version      2.25.0
+// @version      2.26.0
 // @description  Motyw nowego interfejsu (NI) z hartowanej stali tamahagane: żelazo z żarzącymi się pęknięciami, czarny lakier, tsuba i płynny żar. Tylko wygląd – bez zmian w logice gry.
 // @author       Harkryn
 // @match        https://*.margonem.pl/*
@@ -80,7 +80,7 @@
   // Stary interfejs (SI): gra zapisuje wybór w ciasteczku `interface` – w SI nic nie robimy.
   try { if (/(?:^|;\s*)interface=si\b/i.test(document.cookie || '')) return; } catch (e) { /* brak ciasteczek */ }
 
-  const VERSION = '2.24.2';
+  const VERSION = '2.26.0';
   const ON = 'tmg-on';          // motyw włączony
   const FX = 'tmg-fx';          // efekty (popiół, mgła) włączone
   const KEY_ON = 'tmg-enabled';
@@ -619,7 +619,7 @@ ${N} .interface-element-item-slot-grid-stretch::after {
     linear-gradient(transparent 32px, #000 32px) 0 0 / 33px 33px;
   -webkit-mask: var(--tmg-grid-mask);
   mask: var(--tmg-grid-mask);
-  animation: tmg-shine 11s linear infinite;
+  animation: tmg-shine 11s steps(100) infinite;   /* ~15 klatek/s w czasie przejścia połysku */
 }
 ${N} .interface-element-one-item-slot-2 {
   background: radial-gradient(circle at 50% 40%, #120d0d, var(--tmg-k0) 75%) !important;
@@ -1386,37 +1386,53 @@ ${B} .bottom-panel-pointer-bg .pointer-ttl {
 
   const cssAnim = `
 @keyframes tmg-shine { 0% { background-position: 100% 0; } 60%, 100% { background-position: 0 0; } }
-@keyframes tmg-mist { from { background-position: 0 100%, 0 100%; } to { background-position: 400px 100%, -300px 100%; } }
 @keyframes tmg-ember-pulse { 0%, 100% { opacity: .55; } 50% { opacity: .85; } }
 
-/* popiół i żar w bocznych kolumnach */
+/* popiół, żar i mgła w bocznych kolumnach: osobna warstwa .tmg-amb (dodawana przez skrypt), w niej gotowe pasy
+   przesuwane transformacją – karta graficzna tylko je przesuwa, kolumny nie są przerysowywane w każdej klatce */
+.tmg-amb { display: none; }
 ${F} .interface-layer > .main-column { isolation: isolate; }
-${F} .interface-layer > .main-column::before {
-  content: "";
+${F} .tmg-amb {
+  display: block;
   position: absolute; inset: 0;
   z-index: -1;
+  overflow: hidden;
   pointer-events: none;
-  background-image: ${ASH}, ${ASH};
-  background-size: ${Array(16).fill('180px 260px').join(', ')}, ${Array(16).fill('270px 390px').join(', ')};
-  animation: tmg-ash-a 34s linear infinite, tmg-ember-pulse 7s ease-in-out infinite;
+  contain: strict;
 }
-@keyframes tmg-ash-a {
-  from { background-position: ${Array(16).fill('0 0').join(', ')}, ${Array(16).fill('60px 0').join(', ')}; }
-  to { background-position: ${Array(16).fill('0 -260px').join(', ')}, ${Array(16).fill('60px -780px').join(', ')}; }
+${F} .tmg-amb > i { position: absolute; display: block; will-change: transform; }
+${F} .tmg-amb > .tmg-ash-a {
+  left: 0; right: 0; top: 0; height: calc(100% + 260px);
+  background-image: ${ASH};
+  background-size: 180px 260px;
+  animation: tmg-rise-a 34s linear infinite, tmg-ember-pulse 7s ease-in-out infinite;
 }
+${F} .tmg-amb > .tmg-ash-b {
+  left: 0; right: 0; top: 0; height: calc(100% + 780px);
+  background-image: ${ASH};
+  background-size: 270px 390px;
+  background-position: 60px 0;
+  animation: tmg-rise-b 34s linear infinite, tmg-ember-pulse 7s ease-in-out -3.5s infinite;
+}
+@keyframes tmg-rise-a { to { transform: translateY(-260px); } }
+@keyframes tmg-rise-b { to { transform: translateY(-780px); } }
 /* nocna mgła u dołu kolumn: dwie szerokie smugi przesuwające się w przeciwne strony */
-${F} .interface-layer > .main-column::after {
-  content: "";
-  position: absolute; left: 0; right: 0; bottom: 0; height: 45%;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse 60% 40% at 30% 100%, rgb(143 132 120 / .09), transparent 70%),
-    radial-gradient(ellipse 50% 32% at 70% 100%, rgb(122 18 18 / .07), transparent 70%);
-  background-size: 400px 100%, 300px 100%;
-  background-repeat: repeat-x;
-  animation: tmg-mist 60s linear infinite;
+${F} .tmg-amb > .tmg-mist-a,
+${F} .tmg-amb > .tmg-mist-b { bottom: 0; height: 45%; background-repeat: repeat-x; }
+${F} .tmg-amb > .tmg-mist-a {
+  left: -400px; right: 0;
+  background-image: radial-gradient(ellipse 60% 40% at 30% 100%, rgb(143 132 120 / .09), transparent 70%);
+  background-size: 400px 100%;
+  animation: tmg-drift-a 60s linear infinite;
 }
+${F} .tmg-amb > .tmg-mist-b {
+  left: 0; right: -300px;
+  background-image: radial-gradient(ellipse 50% 32% at 70% 100%, rgb(122 18 18 / .07), transparent 70%);
+  background-size: 300px 100%;
+  animation: tmg-drift-b 60s linear infinite;
+}
+@keyframes tmg-drift-a { to { transform: translateX(400px); } }
+@keyframes tmg-drift-b { to { transform: translateX(-300px); } }
 ${N} .button, ${N} .border-window .card, ${N} .close-button, ${N} .widget-button { transition: box-shadow .2s ease, background-color .2s ease, filter .2s ease; }
 @media (prefers-reduced-motion: reduce) {
   ${N} .button, ${N} .border-window .card, ${N} .close-button, ${N} .widget-button { transition: none !important; }
@@ -1671,9 +1687,12 @@ html.${ON}:not(.${FX}) #tmg-toggle { filter: saturate(.4); }
     return `rgb(${Math.min(255, Math.round(r * k + 30))}, ${Math.min(255, Math.round(g * k + 30))}, ${Math.min(255, Math.round(b * k + 30))})`;
   }
   function fixText(scope) {
-    if (!root.classList.contains(ON)) return;
-    for (const el of scope.querySelectorAll('*')) {
+    if (!root.classList.contains(ON) || !scope.isConnected) return;
+    const list = scope.querySelectorAll('*');
+    for (const el of [scope, ...list]) {
+      if (el === scope && !scope.closest(TEXT_SCOPE)) continue;
       if (el.classList.contains('tmg-lt') || el.closest('.item, canvas')) continue;
+      if (el.closest('.tmg-amb')) continue;
       let hasText = false;
       for (const n of el.childNodes) if (n.nodeType === 3 && n.nodeValue.trim()) { hasText = true; break; }
       if (!hasText) continue;
@@ -1692,9 +1711,9 @@ html.${ON}:not(.${FX}) #tmg-toggle { filter: saturate(.4); }
   const pending = new Set();
   let fixTimer = 0;
   function queueFix(node) {
-    const w = node.nodeType === 1 ? node.closest(TEXT_SCOPE) : node.parentElement && node.parentElement.closest(TEXT_SCOPE);
-    if (!w) return;
-    pending.add(w);
+    const el = node.nodeType === 1 ? node : node.parentElement;
+    if (!el || !el.closest(TEXT_SCOPE)) return;
+    pending.add(el);                       // sam dodany element (z potomkami), nie całe okno
     if (!fixTimer) fixTimer = setTimeout(() => { fixTimer = 0; const list = [...pending]; pending.clear(); list.forEach(fixText); }, 120);
   }
 
@@ -2109,6 +2128,18 @@ html.${ON}:not(.${FX}) #tmg-toggle { filter: saturate(.4); }
     if (p.classList.contains('show')) p.querySelector('button.on, button').focus();
   };
 
+  // Warstwa popiołu i mgły w bocznych kolumnach (CSS: .tmg-amb) – dodawana raz do każdej kolumny.
+  const addAmbient = () => {
+    for (const col of document.querySelectorAll('.interface-layer > .main-column')) {
+      if (col.querySelector(':scope > .tmg-amb')) continue;
+      const a = document.createElement('div');
+      a.className = 'tmg-amb';
+      a.setAttribute('aria-hidden', 'true');
+      a.innerHTML = '<i class="tmg-ash-a"></i><i class="tmg-ash-b"></i><i class="tmg-mist-a"></i><i class="tmg-mist-b"></i>';
+      col.prepend(a);
+    }
+  };
+
   // Górna tabliczka: nazwa świata trafia do rzędu z mapą i koordynatami (.map-data – flex w CSS),
   // żeby stała zaraz za nimi niezależnie od długości nazwy mapy. Wyłączenie motywu odkłada ją na miejsce.
   const arrangeHud = () => {
@@ -2120,7 +2151,7 @@ html.${ON}:not(.${FX}) #tmg-toggle { filter: saturate(.4); }
     else if (wn.parentElement === md) md.after(wn);
   };
   let hudTimer = 0;
-  const queueHud = () => { clearTimeout(hudTimer); hudTimer = setTimeout(arrangeHud, 300); };
+  const queueHud = () => { clearTimeout(hudTimer); hudTimer = setTimeout(() => { arrangeHud(); addAmbient(); }, 300); };
 
   // obserwator stylów i nowych elementów (debounce) – startuje dopiero po wykryciu NI
   let sheetTimer = 0;
@@ -2148,6 +2179,7 @@ html.${ON}:not(.${FX}) #tmg-toggle { filter: saturate(.4); }
     root.classList.add('tmg-ni');
     addToggleButton();
     arrangeHud();
+    addAmbient();
     scanSheets();
     document.querySelectorAll(TEXT_SCOPE).forEach(fixText);
     gfxObs.observe(root, { childList: true, subtree: true });
