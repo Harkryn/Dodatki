@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Margonem – Tamahagane
 // @namespace    https://github.com/Harkryn/Dodatki
-// @version      2.26.0
+// @version      2.26.1
 // @description  Motyw nowego interfejsu (NI) z hartowanej stali tamahagane: żelazo z żarzącymi się pęknięciami, czarny lakier, tsuba i płynny żar. Tylko wygląd – bez zmian w logice gry.
 // @author       Harkryn
 // @match        https://*.margonem.pl/*
@@ -80,7 +80,7 @@
   // Stary interfejs (SI): gra zapisuje wybór w ciasteczku `interface` – w SI nic nie robimy.
   try { if (/(?:^|;\s*)interface=si\b/i.test(document.cookie || '')) return; } catch (e) { /* brak ciasteczek */ }
 
-  const VERSION = '2.26.0';
+  const VERSION = '2.26.1';
   const ON = 'tmg-on';          // motyw włączony
   const FX = 'tmg-fx';          // efekty (popiół, mgła) włączone
   const KEY_ON = 'tmg-enabled';
@@ -101,6 +101,7 @@
   // Tampermonkey zwraca grafiki jako adresy data: (cały plik w base64). Wklejone do CSS w wielu regułach robiły z arkusza
   // ~1,5 MB tekstu, który przeglądarka parsowała przy każdej zmianie – stąd lagi przy wczytywaniu. Każdą grafikę
   // zamieniamy raz na krótki adres blob: (synchronicznie, przed zbudowaniem CSS).
+  const SIG = new Map();   // adres grafiki → rozmiar pliku (podpis do pamięci podręcznej: zmiana pliku = nowe liczenie)
   const toBlobUrl = (u) => {
     if (!u || u.slice(0, 5) !== 'data:') return u;
     try {
@@ -110,7 +111,9 @@
       for (let k = 0; k < bin.length; k++) arr[k] = bin.charCodeAt(k);
       let type = meta.split(';')[0];
       if (!/^image\//.test(type)) type = 'image/webp';
-      return URL.createObjectURL(new Blob([arr], { type }));
+      const url = URL.createObjectURL(new Blob([arr], { type }));
+      SIG.set(url, arr.length);
+      return url;
     } catch (e) { return u; }
   };
   const res = (name, file) => {
@@ -1559,7 +1562,7 @@ html.${ON}:not(.${FX}) #tmg-toggle { filter: saturate(.4); }
   function recolored(path) {
     if (!blobCache.has(path)) {
       blobCache.set(path, (async () => {
-        const id = `https://tmg.cache/v${VERSION}/rc/${encodeURIComponent(path)}`;
+        const id = `${CACHE_ROOT}rc/${encodeURIComponent(path)}`;
         const cache = await lavaCacheOpen();
         if (cache) {
           const hit = await cache.match(id).catch(() => null);
@@ -1626,7 +1629,7 @@ html.${ON}:not(.${FX}) #tmg-toggle { filter: saturate(.4); }
       const v = st.getPropertyValue(prop);
       if (!v || v.indexOf('/img/gui/') === -1 || v.indexOf('blob:') !== -1) continue;
       const jobs = [];
-      v.replace(GUI_URL, (all, url) => { const path = url.replace(/^https?:\/\/[^/]+/, ''); if (!KEEP.test(path)) jobs.push([all, recolored(path)]); return all; });
+      v.replace(GUI_URL, (all, url, q) => { const path = url.replace(/^https?:\/\/[^/]+/, ''); if (!KEEP.test(path)) jobs.push([all, recolored(path + (q || ''))]); return all; });   // z ?wersją gry: nowa grafika gry = nowe liczenie
       if (!jobs.length) continue;
       let nv = v;
       for (const [token, p] of jobs) { const u = await p; if (u) nv = nv.split(token).join(`url("${u}")`); }
@@ -1830,20 +1833,24 @@ html.${ON}:not(.${FX}) #tmg-toggle { filter: saturate(.4); }
     }
     return URL.createObjectURL(buildApng(frames, w, h));
   }
-  // Pamięć podręczna gotowych obrazków (Cache API, klucz = wersja motywu + grafika + kolor + animacja):
-  // liczone tylko przy pierwszym wczytaniu danej wersji, potem odczyt w kilka ms. Stare wersje są czyszczone.
+  // Pamięć podręczna gotowych obrazków (Cache API, klucz = wersja obliczeń + grafika z podpisem pliku + kolor + animacja).
+  // Aktualizacja motywu jej NIE kasuje (wcześniej klucz zawierał wersję skryptu i po każdej aktualizacji wszystkie
+  // przebarwione grafiki gry i lawa liczyły się od nowa – okna, np. łupów, czekały w kolejce na swoje grafiki).
+  // CACHE_REV podbić tylko przy zmianie samego algorytmu przebarwiania lub mienienia.
   const LAVA_CACHE = 'tmg-lava';
+  const CACHE_REV = 1;
+  const CACHE_ROOT = `https://tmg.cache/r${CACHE_REV}/`;
   const lavaCacheOpen = (() => {
     let p = null;
     return () => p || (p = (async () => {
       if (typeof caches === 'undefined') return null;
       const c = await caches.open(LAVA_CACHE);
-      for (const req of await c.keys()) if (!req.url.includes(`/v${VERSION}/`)) c.delete(req);
+      for (const req of await c.keys()) if (!req.url.startsWith(CACHE_ROOT)) c.delete(req);
       return c;
     })().catch(() => null));
   })();
   async function cachedLava(name, tint, animated) {
-    const id = `https://tmg.cache/v${VERSION}/${name}/${tint ? tint.join('-') : 'base'}/${animated ? 'a' : 's'}`;
+    const id = `${CACHE_ROOT}${name}-${SIG.get(IMG[name]) || 'v' + VERSION}/${tint ? tint.join('-') : 'base'}/${animated ? 'a' : 's'}`;
     const c = await lavaCacheOpen();
     if (c) {
       const hit = await c.match(id).catch(() => null);
@@ -2194,9 +2201,9 @@ html.${ON}:not(.${FX}) #tmg-toggle { filter: saturate(.4); }
   const detectObs = new MutationObserver(() => { clearTimeout(debounce); debounce = setTimeout(check, 150); });
   detectObs.observe(root, { childList: true, subtree: true });
   setTimeout(() => detectObs.disconnect(), 60000);
+  apply();     // najpierw klasy motywu – inaczej pierwsze przeszukanie arkuszy gry (w onGameFound) nic nie robiło
   check();
 
-  apply();
   if (typeof GM_registerMenuCommand === 'function') {
     GM_registerMenuCommand('Tamahagane: włącz / wyłącz (Ctrl+Alt+H)', toggle);
     GM_registerMenuCommand('Tamahagane: efekty żaru, popiołu i mgły (Ctrl+Alt+P)', toggleFx);
