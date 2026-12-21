@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Margonem – Tamahagane
 // @namespace    https://github.com/Harkryn/Dodatki
-// @version      2.26.1
+// @version      2.26.2
 // @description  Motyw nowego interfejsu (NI) z hartowanej stali tamahagane: żelazo z żarzącymi się pęknięciami, czarny lakier, tsuba i płynny żar. Tylko wygląd – bez zmian w logice gry.
 // @author       Harkryn
 // @match        https://*.margonem.pl/*
@@ -80,7 +80,7 @@
   // Stary interfejs (SI): gra zapisuje wybór w ciasteczku `interface` – w SI nic nie robimy.
   try { if (/(?:^|;\s*)interface=si\b/i.test(document.cookie || '')) return; } catch (e) { /* brak ciasteczek */ }
 
-  const VERSION = '2.26.1';
+  const VERSION = '2.26.2';
   const ON = 'tmg-on';          // motyw włączony
   const FX = 'tmg-fx';          // efekty (popiół, mgła) włączone
   const KEY_ON = 'tmg-enabled';
@@ -817,12 +817,12 @@ ${N} .tip-wrapper.cmp-tip > .tip-wrapper.own {
 }
 /* wszystkie tooltipy bez rangi (postacie, NPC, przyciski, zwykłe przedmioty) – szara, wystygła lawa */
 ${N} .tip-wrapper { --tmg-rar: 120 116 110; --tmg-brush-dim: var(--tmg-ul-common, url("${IMG.ul_common}")); }
-${N} .tip-wrapper:has(.item-head) { --tmg-rar: 120 116 110; border-image-source: var(--tmg-tip-common, url("${IMG.tip_common}")) !important; background-image: var(--tmg-bg-common, url("${IMG.bg_common}")) !important; --tmg-brush-dim: var(--tmg-ul-common, url("${IMG.ul_common}")); }
-${N} .tip-wrapper:has(.item-head .highlight.t-uniupg) { --tmg-rar: 255 251 0; border-image-source: var(--tmg-tip-uniupg, url("${IMG.tip_uniupg}")) !important; background-image: var(--tmg-bg-uniupg, url("${IMG.bg_uniupg}")) !important; --tmg-brush-dim: var(--tmg-ul-uniupg, url("${IMG.ul_uniupg}")); }
-${N} .tip-wrapper:has(.item-head .highlight.t-her) { --tmg-rar: 56 184 235; border-image-source: var(--tmg-tip-her, url("${IMG.tip_her}")) !important; background-image: var(--tmg-bg-her, url("${IMG.bg_her}")) !important; --tmg-brush-dim: var(--tmg-ul-her, url("${IMG.ul_her}")); }
-${N} .tip-wrapper:has(.item-head .highlight.t-upgraded) { --tmg-rar: 255 89 175; border-image-source: var(--tmg-tip-upgraded, url("${IMG.tip_upgraded}")) !important; background-image: var(--tmg-bg-upgraded, url("${IMG.bg_upgraded}")) !important; --tmg-brush-dim: var(--tmg-ul-upgraded, url("${IMG.ul_upgraded}")); }
-${N} .tip-wrapper:has(.item-head .highlight.t-leg) { --tmg-rar: var(--tmg-rar-leg, 255 132 0); border-image-source: var(--tmg-tip-leg, url("${IMG.tip_leg}")) !important; background-image: var(--tmg-bg-leg, url("${IMG.bg_leg}")) !important; --tmg-brush-dim: var(--tmg-ul-leg, url("${IMG.ul_leg}")); }
-${N} .tip-wrapper:has(.item-head .highlight.t-art) { --tmg-rar: 225 64 70; border-image-source: var(--tmg-tip-art, url("${IMG.tip_art}")) !important; background-image: var(--tmg-bg-art, url("${IMG.bg_art}")) !important; --tmg-brush-dim: var(--tmg-ul-art, url("${IMG.ul_art}")); }
+${N} .tip-wrapper:has(.item-head) { --tmg-name: var(--tmg-text); --tmg-rar: 120 116 110; border-image-source: var(--tmg-tip-common, url("${IMG.tip_common}")) !important; background-image: var(--tmg-bg-common, url("${IMG.bg_common}")) !important; --tmg-brush-dim: var(--tmg-ul-common, url("${IMG.ul_common}")); }
+${N} .tip-wrapper:has(.item-head .highlight.t-uniupg) { --tmg-name: rgb(var(--tmg-rar)); --tmg-rk: rgb(var(--tmg-rar)); --tmg-rar: 255 251 0; border-image-source: var(--tmg-tip-uniupg, url("${IMG.tip_uniupg}")) !important; background-image: var(--tmg-bg-uniupg, url("${IMG.bg_uniupg}")) !important; --tmg-brush-dim: var(--tmg-ul-uniupg, url("${IMG.ul_uniupg}")); }
+${N} .tip-wrapper:has(.item-head .highlight.t-her) { --tmg-name: rgb(var(--tmg-rar)); --tmg-rk: rgb(var(--tmg-rar)); --tmg-rar: 56 184 235; border-image-source: var(--tmg-tip-her, url("${IMG.tip_her}")) !important; background-image: var(--tmg-bg-her, url("${IMG.bg_her}")) !important; --tmg-brush-dim: var(--tmg-ul-her, url("${IMG.ul_her}")); }
+${N} .tip-wrapper:has(.item-head .highlight.t-upgraded) { --tmg-name: rgb(var(--tmg-rar)); --tmg-rk: rgb(var(--tmg-rar)); --tmg-rar: 255 89 175; border-image-source: var(--tmg-tip-upgraded, url("${IMG.tip_upgraded}")) !important; background-image: var(--tmg-bg-upgraded, url("${IMG.bg_upgraded}")) !important; --tmg-brush-dim: var(--tmg-ul-upgraded, url("${IMG.ul_upgraded}")); }
+${N} .tip-wrapper:has(.item-head .highlight.t-leg) { --tmg-name: rgb(var(--tmg-rar-leg, 255 132 0)); --tmg-rk: rgb(var(--tmg-rar-leg, 255 132 0)); --tmg-rar: var(--tmg-rar-leg, 255 132 0); border-image-source: var(--tmg-tip-leg, url("${IMG.tip_leg}")) !important; background-image: var(--tmg-bg-leg, url("${IMG.bg_leg}")) !important; --tmg-brush-dim: var(--tmg-ul-leg, url("${IMG.ul_leg}")); }
+${N} .tip-wrapper:has(.item-head .highlight.t-art) { --tmg-name: rgb(var(--tmg-rar)); --tmg-rk: rgb(var(--tmg-rar)); --tmg-rar: 225 64 70; border-image-source: var(--tmg-tip-art, url("${IMG.tip_art}")) !important; background-image: var(--tmg-bg-art, url("${IMG.bg_art}")) !important; --tmg-brush-dim: var(--tmg-ul-art, url("${IMG.ul_art}")); }
 /* malowana rama (tooltip-rama.webp, 9-slice 40 w skali 0,5, krawędzie rozciągane – nic się nie powtarza):
    kamienie i żelazo z lawą, kolce w narożnikach. Pod nią malowane tło (tooltip-tlo.webp) na cały tooltip. Rama wysunięta o 14 px (outset), więc wnętrze grafiki zaczyna się tuż przy treści,
    a układ tooltipa się nie zmienia. Cień i łuna rzadkości przez drop-shadow – idą po kształcie ramy. */
@@ -873,16 +873,16 @@ ${N} .tip-wrapper .item-tip-section :is(.tip-item-stat-reqp, .tip-item-stat-lvl)
    teraz osobny, wyśrodkowany rząd pod rangą */
 ${N} .tip-wrapper .tip-item-stat-expires { position: static !important; text-align: center !important; margin-top: 2px; }
 ${N} .tip-wrapper:has(.item-head .highlight:is(.t-uniupg, .t-her, .t-upgraded, .t-leg, .t-art)) .item-rarity { color: rgb(var(--tmg-rar)) !important; letter-spacing: .1em; text-transform: uppercase; font-size: 10px !important; font-weight: bold; }
-/* stałe kolory rang (motyw, nie ustawienia gry): nazwa przedmiotu w kolorze rangi, zwykłe – kolor tekstu motywu */
-${N} .tip-wrapper:has(.item-head) .item-name,
-${N} .tip-wrapper:has(.item-head) .item-name * { color: var(--tmg-text) !important; }
-${N} .tip-wrapper:has(.item-head .highlight:is(.t-uniupg, .t-her, .t-upgraded, .t-art)) :is(.item-name, .item-name *, .item-rarity *) { color: rgb(var(--tmg-rar)) !important; }
-/* legenda: napis rangi (gra koloruje go klasą .color-legendary na samym napisie) i nazwa przedmiotu w kolorze legendy
-   – własnym z okienka „Kolor legendy” albo domyślnym pomarańczu (--tmg-rar-leg) */
-${N} .tip-wrapper .color-legendary,
-${N} .tip-wrapper:has(.item-head .highlight.t-leg) :is(.item-rarity, .item-rarity *, .item-name, .item-name *) {
-  color: rgb(var(--tmg-rar-leg, 255 132 0)) !important;
-}
+/* stałe kolory rang (motyw, nie ustawienia gry): nazwa przedmiotu w kolorze rangi, zwykłe – kolor tekstu motywu.
+   Kolory przychodzą zmiennymi (--tmg-name, --tmg-rk) ustawianymi wyżej na samym .tip-wrapper:has(…). Wydajność:
+   NIE łączyć :has() z „*” po prawej (np. .tip-wrapper:has(…) .item-name *) – przeglądarka sprawdzała tak każdy
+   z ~6 tys. elementów gry przy każdym przeliczeniu stylów (+25 ms na przeliczenie → minilagi). */
+${N} .tip-wrapper .item-name,
+${N} .tip-wrapper .item-name * { color: var(--tmg-name) !important; }
+${N} .tip-wrapper .item-rarity * { color: var(--tmg-rk) !important; }
+/* legenda: napis rangi (gra koloruje go klasą .color-legendary na samym napisie) – w kolorze legendy
+   (własnym z okienka „Kolor legendy” albo domyślnym pomarańczu, --tmg-rar-leg) */
+${N} .tip-wrapper .color-legendary { color: rgb(var(--tmg-rar-leg, 255 132 0)) !important; }
 /* sekcje: pęknięcia z magmą zamiast cienkich linii gry (gra ustawia kolor linii inline) */
 ${N} .tip-wrapper .item-tip-section { border-bottom-color: transparent !important; position: relative; }
 ${N} .tip-wrapper .item-tip-section:not(.no-border):not(:last-child)::after {
