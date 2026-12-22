@@ -23,6 +23,13 @@
       "group": "Dodatki"
     },
     {
+      "id": "przywolanie",
+      "name": "Dodaj na przywołanie",
+      "description": "Po kliknięciu zaprasza do grupy graczy piszących „.” na czacie lub w wiadomości prywatnej, w kolejności pisania.",
+      "path": "margonem-przywolanie/margonem-przywolanie.user.js",
+      "group": "Dodatki"
+    },
+    {
       "id": "kocia-noc",
       "name": "Kocia Noc",
       "description": "Czarny motyw z kotami i fioletowymi akcentami.",

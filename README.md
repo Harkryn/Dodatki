@@ -51,3 +51,8 @@ Nowoczesny wygląd forum Margonem.
 Pokazuje na profilu gracza, na której postaci jest teraz online.
 
 [Zainstaluj](https://github.com/Harkryn/Dodatki/raw/main/margonem-profil-online/margonem-profil-online.user.js)
+
+### Dodaj na przywołanie
+Po kliknięciu przycisku zaprasza do grupy graczy piszących „.” na czacie lub w wiadomości prywatnej, w kolejności pisania. Kogo nie da się zaprosić, temu najpierw wysyła zaproszenie do przyjaciół.
+
+[Zainstaluj](https://github.com/Harkryn/Dodatki/raw/main/margonem-przywolanie/margonem-przywolanie.user.js)
