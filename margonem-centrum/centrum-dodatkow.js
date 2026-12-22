@@ -2,7 +2,7 @@
  * Centrum dodatków Margonem – wspólne UI dla dodatków z repozytorium Harkryn/Dodatki.
  *
  * Dołączane do każdego dodatku przez @require, np.:
- *   // @require https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-centrum/centrum-dodatkow.js?v=3
+ *   // @require https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-centrum/centrum-dodatkow.js?v=4
  * Niezależnie od liczby dodatków centrum powstaje tylko raz (pierwszy wczytany dodatek je tworzy, kolejne się rejestrują).
  * Stan centrum leży na prawdziwym oknie strony (unsafeWindow), więc dodatki z uprawnieniami GM_* (piaskownica
  * Tampermonkeya, np. motywy) i bez nich (@grant none) trafiają do tego samego okna „Dodatki”.
@@ -19,7 +19,8 @@
  *     renderSettings: (container) => void,   // ustawienia rysowane w panelu centrum (opcjonalnie)
  *     openSettings: () => void,              // albo: własne okno ustawień dodatku (opcjonalnie)
  *     order: number,                         // kolejność na liście (opcjonalnie)
- *     group: 'Motywy wyglądu',               // sekcja w oknie (domyślnie „Dodatki”)
+ *     group: 'Motywy wyglądu',               // sekcja w oknie (domyślnie „Dodatki”); decyduje też o zakładce
+ *     inline: true,                          // bez karty: treść renderSettings(box, { tab }) na dole każdej zakładki
  *     exclusive: 'theme',                    // w obrębie tej samej wartości może być włączony tylko jeden dodatek
  *     expanded: true                         // ustawienia rozwinięte przy pierwszym pokazaniu (opcjonalnie)
  *   });
@@ -30,7 +31,7 @@
 
   // prawdziwe okno strony – wspólne dla wszystkich dodatków, także tych z piaskownicy Tampermonkeya
   const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
-  const HUB_VERSION = 3;
+  const HUB_VERSION = 4;
   const KEY = 'mg-dodatki';                     // nazwa widżetu w grze
   const prev = W.MargonemDodatki;
   if (prev && prev.hubVersion >= HUB_VERSION) return;          // centrum (ta albo nowsza wersja) już działa
@@ -65,6 +66,10 @@
 #mgd-panel .mgd-title{flex:1;font-weight:bold;letter-spacing:.05em;color:#f0d9a6;text-shadow:0 1px 0 #000}
 #mgd-panel .mgd-x{width:20px;height:20px;padding:0;border:1px solid #5a4528;border-radius:3px;background:#1b140d;color:#d8c4a0;cursor:pointer;font:bold 13px/17px Arial}
 #mgd-panel .mgd-x:hover{border-color:#c9a35a;color:#fff}
+#mgd-panel .mgd-tabs{display:flex;gap:3px;padding:6px 6px 0;border-bottom:1px solid #4a3a22}
+#mgd-panel .mgd-tab{flex:1;height:25px;padding:0 6px;border:1px solid #4a3a22;border-bottom:0;border-radius:3px 3px 0 0;background:#17110b;color:#a8977c;cursor:pointer;font:bold 11.5px Arial}
+#mgd-panel .mgd-tab:hover{color:#f0d9a6}
+#mgd-panel .mgd-tab[aria-selected=true]{background:#33271a;border-color:#8a6a38;color:#f7e3b4;box-shadow:inset 0 2px #c9a35a}
 #mgd-panel .mgd-list{padding:6px}
 #mgd-panel .mgd-item{border:1px solid #3a2e1e;border-radius:3px;background:#ffffff06;margin-bottom:6px}
 #mgd-panel .mgd-row{display:flex;align-items:center;gap:8px;padding:7px 8px}
@@ -82,6 +87,7 @@
 #mgd-panel .mgd-set{display:none;padding:6px 9px 9px;border-top:1px solid #3a2e1e}
 #mgd-panel .mgd-item.mgd-expanded .mgd-set{display:block}
 #mgd-panel .mgd-off .mgd-name,#mgd-panel .mgd-off .mgd-ico{opacity:.55}
+#mgd-panel .mgd-inline{padding:0 3px 3px}
 #mgd-panel .mgd-empty{padding:12px;color:#a8977c;text-align:center}
 #mgd-panel .mgd-sec{margin:6px 2px 5px;padding-bottom:3px;border-bottom:1px solid #4a3a22;color:#d8b26a;font-size:10.5px;font-weight:bold;letter-spacing:.08em;text-transform:uppercase}
 #mgd-panel .mgd-sec span{float:right;color:#8a7b64;font-weight:normal;letter-spacing:0;text-transform:none}
@@ -103,6 +109,20 @@
   const addons = [];
   let panel = null, list = null, widgetReady = false, fallbackBtn = null, disposed = false;
   const expanded = new Set(), seenExpanded = new Set();
+
+  /* ---------- Zakładki ---------- */
+  const TABS = ['Dodatki', 'Motywy', 'Forum'];
+  /** Zakładka dla grupy dodatku (nieznane grupy trafiają do „Dodatki”). */
+  const tabOf = (group) => (/^motyw/i.test(group || '') ? 'Motywy' : /^forum/i.test(group || '') ? 'Forum' : 'Dodatki');
+  let tab = TABS[0], tabsEl = null;
+  try { const t = localStorage.getItem('mgd-tab'); if (TABS.includes(t)) tab = t; } catch (e) { /* ignore */ }
+  function setTab(t) {
+    tab = t;
+    try { localStorage.setItem('mgd-tab', t); } catch (e) { /* ignore */ }
+    render();
+    const r = panel.getBoundingClientRect();
+    place(r.left, r.top);                        // wyższa zakładka nie może wyjść poza ekran
+  }
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -126,9 +146,15 @@
     const x = el('button', 'mgd-x', '×'); x.type = 'button'; x.title = 'Zamknij (Esc)';
     x.addEventListener('click', () => hub.close());
     head.appendChild(x);
+    tabsEl = el('div', 'mgd-tabs'); tabsEl.setAttribute('role', 'tablist');
+    TABS.forEach((t) => {
+      const b = el('button', 'mgd-tab', t); b.type = 'button'; b.dataset.tab = t; b.setAttribute('role', 'tab');
+      b.addEventListener('click', () => setTab(t));
+      tabsEl.appendChild(b);
+    });
     list = el('div', 'mgd-list');
     const foot = el('div', 'mgd-foot', 'Przypinanie: prawy przycisk myszy na przycisku „Dodatki” → Edit, potem przeciągnij go w dowolne miejsce na paskach widżetów – tak jak inne przyciski gry.');
-    panel.append(head, list, foot);
+    panel.append(head, tabsEl, list, foot);
     // zdarzenia z panelu nie trafiają do gry (klawisze, kółko myszy = zoom mapy, kliknięcia)
     ['keydown', 'keyup', 'keypress', 'mousedown', 'mouseup', 'click', 'dblclick', 'wheel', 'contextmenu', 'touchstart', 'pointerdown']
       .forEach((t) => panel.addEventListener(t, (e) => e.stopPropagation()));
@@ -177,6 +203,7 @@
   function render() {
     if (!list) return;
     list.textContent = '';
+    for (const b of tabsEl.children) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
     if (safe(isRemoved, 'isRemoved', false)) {                 // przycisk usunięty z paska – możliwość przywrócenia
       const box = el('div', 'mgd-item');
       const row = el('div', 'mgd-row');
@@ -185,18 +212,25 @@
       b.addEventListener('click', () => { safe(restoreWidget, 'restore'); hub.close(); });
       row.appendChild(b); box.appendChild(row); list.appendChild(box);
     }
-    if (!addons.length) { list.appendChild(el('div', 'mgd-empty', 'Brak zarejestrowanych dodatków.')); return; }
+    const cards = addons.filter((a) => !a.inline && tabOf(a.group) === tab), inline = addons.filter((a) => a.inline);
+    if (!cards.length && !inline.length) { list.appendChild(el('div', 'mgd-empty', 'Brak dodatków w tej zakładce.')); return; }
     const groups = [];                                         // sekcje w kolejności: Dodatki, potem pozostałe (np. Motywy wyglądu)
-    for (const a of addons) { const g = a.group || 'Dodatki'; if (!groups.includes(g)) groups.push(g); }
+    for (const a of cards) { const g = a.group || 'Dodatki'; if (!groups.includes(g)) groups.push(g); }
     groups.sort((x, y) => (x === 'Dodatki' ? -1 : y === 'Dodatki' ? 1 : 0));
     for (const g of groups) {
-      const members = addons.filter((a) => (a.group || 'Dodatki') === g);
-      if (groups.length > 1) {
+      const members = cards.filter((a) => (a.group || 'Dodatki') === g);
+      if (groups.length > 1 || members.some((a) => a.exclusive)) {
         const sec = el('div', 'mgd-sec', g);
         if (members.some((a) => a.exclusive)) sec.appendChild(el('span', null, 'aktywny jeden naraz'));
         list.appendChild(sec);
       }
       members.forEach(renderItem);
+    }
+    for (const a of inline) {
+      list.appendChild(el('div', 'mgd-sec', a.name || a.id));
+      const box = el('div', 'mgd-inline');
+      safe(() => a.renderSettings(box, { tab }), a.id + '.renderSettings');
+      list.appendChild(box);
     }
   }
 
@@ -346,13 +380,14 @@
     toggle() { if (hub.isOpen()) hub.close(); else hub.open(); },
     isOpen() { return !!(panel && panel.classList.contains('mgd-open')); },
     anchorRect,
+    tabOf,
     list: () => addons.slice(),
     /** Wyłączenie tej wersji centrum (używane, gdy przejmuje ją nowsza). */
     dispose() {
       disposed = true;
       timers.forEach(clearInterval);
       ['mgd-panel', 'mgd-style', 'mgd-fallback'].forEach((id) => { const n = document.getElementById(id); if (n) n.remove(); });
-      panel = null; list = null; fallbackBtn = null;
+      panel = null; list = null; tabsEl = null; fallbackBtn = null;
     },
     /** Kontrolki do renderSettings – wyglądają jak reszta okna „Dodatki”. Każda zwraca element do dodania. */
     ui: {

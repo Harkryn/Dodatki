@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Margonem – Dodatki (wszystkie w jednym)
 // @namespace    https://github.com/Harkryn/Dodatki
-// @version      1.0.0
+// @version      1.1.0
 // @description  Jeden skrypt do wszystkich dodatków z Harkryn/Dodatki. Dodatki włączasz w oknie „Dodatki” w grze (sekcja „Biblioteka dodatków”), potem odświeżasz stronę (F5). Aktualizacje pobierają się same.
 // @author       Harkryn
 // @match        https://*.margonem.pl/*
@@ -21,7 +21,7 @@
 // @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow
 // @connect      raw.githubusercontent.com
-// @require      https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-centrum/centrum-dodatkow.js?v=3
+// @require      https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-centrum/centrum-dodatkow.js?v=4
 // @downloadURL  https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-centrum/dodatki.user.js
 // @updateURL    https://raw.githubusercontent.com/Harkryn/Dodatki/main/margonem-centrum/dodatki.user.js
 // ==/UserScript==
@@ -41,7 +41,7 @@
 
   const PW = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
   if (PW.__mgdLoader) return;
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
   const LOG = '[Dodatki]';
   const REPO = 'https://raw.githubusercontent.com/Harkryn/Dodatki/';
   const CHECK_EVERY = 10 * 60 * 1000;
@@ -225,21 +225,35 @@
     return '';
   }
 
-  function renderLibrary(box) {
+  /** Otwarte okno: lista dodatków starsza niż minuta pobiera się od nowa, więc nowe dodatki widać od razu. */
+  let listCheck = 0;
+  function refreshList() {
+    if (Date.now() - listCheck < 60000) return;
+    listCheck = Date.now();
+    const old = manifest && manifest.etag;
+    fetchManifest().then(() => { if (manifest && manifest.etag !== old) refresh(); });
+  }
+
+  /** ctx.tab – zakładka okna (centrum v4+); starsze centrum pokazuje całą listę naraz. */
+  function renderLibrary(box, ctx) {
     const H = hub(), ui = H && H.ui;
     const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-    const list = addonsList();
-    if (!list.length) {
+    const all = addonsList(), tab = ctx && ctx.tab;
+    const list = tab && H.tabOf ? all.filter((a) => H.tabOf(a.group) === tab) : all;
+    if (all.length) refreshList();
+    if (!all.length) {
       box.appendChild(mk('div', 'mgd-note', 'Pobieranie listy dodatków…'));
       fetchManifest().then(refresh);
       return;
     }
+    if (!list.length) box.appendChild(mk('div', 'mgd-note', 'Brak dodatków w tej zakładce.'));
     const groups = [];
     for (const a of list) if (!groups.includes(a.group || 'Dodatki')) groups.push(a.group || 'Dodatki');
     for (const g of groups) {
-      const head = mk('div', 'mgd-note', g + (list.some((a) => (a.group || 'Dodatki') === g && a.exclusive) ? ' · jeden naraz' : ''));
+      const one = list.some((a) => (a.group || 'Dodatki') === g && a.exclusive);
+      const head = mk('div', 'mgd-note', tab ? 'Można włączyć jeden naraz' : g + (one ? ' · jeden naraz' : ''));
       head.style.cssText = 'margin-top:8px;color:#d8b26a;font-weight:bold';
-      box.appendChild(head);
+      if (!tab || one) box.appendChild(head);
       for (const a of list.filter((x) => (x.group || 'Dodatki') === g)) {
         const row = ui.check(a.name, () => !!enabled[a.id], (v) => toggle(a.id, v));
         row.title = a.description || '';
@@ -261,7 +275,7 @@
 
   function registerLibrary() {
     (PW.MargonemDodatki = PW.MargonemDodatki || { queue: [], register(d) { this.queue.push(d); } }).register({
-      id: 'biblioteka', order: -100, icon: '⇩',
+      id: 'biblioteka', order: -100, inline: true, icon: '⇩',
       expanded: !Object.keys(enabled).some((k) => enabled[k]),          // rozwinięta, dopóki nic nie jest włączone
       name: 'Biblioteka dodatków',
       description: 'Zaznacz dodatki, które mają działać, i odśwież stronę (F5).',
