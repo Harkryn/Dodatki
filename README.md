@@ -46,3 +46,8 @@ Minimalistyczny czarny motyw z kreskówkowymi kotami.
 Nowoczesny wygląd forum Margonem.
 
 [Zainstaluj](https://github.com/Harkryn/Dodatki/raw/main/margonem-forum-modern/margonem-forum-modern.user.js)
+
+### Profil Online
+Pokazuje na profilu gracza, na której postaci jest teraz online.
+
+[Zainstaluj](https://github.com/Harkryn/Dodatki/raw/main/margonem-profil-online/margonem-profil-online.user.js)
