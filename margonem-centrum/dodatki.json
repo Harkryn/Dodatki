@@ -20,7 +20,7 @@
       "name": "Profil Online",
       "description": "Pokazuje na profilu gracza, na której postaci jest teraz online (działa na stronie profilu).",
       "path": "margonem-profil-online/margonem-profil-online.user.js",
-      "group": "Dodatki"
+      "group": "Forum"
     },
     {
       "id": "przywolanie",
