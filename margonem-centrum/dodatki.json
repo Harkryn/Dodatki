@@ -16,6 +16,13 @@
       "group": "Dodatki"
     },
     {
+      "id": "profil-online",
+      "name": "Profil Online",
+      "description": "Pokazuje na profilu gracza, na której postaci jest teraz online (działa na stronie profilu).",
+      "path": "margonem-profil-online/margonem-profil-online.user.js",
+      "group": "Dodatki"
+    },
+    {
       "id": "kocia-noc",
       "name": "Kocia Noc",
       "description": "Czarny motyw z kotami i fioletowymi akcentami.",

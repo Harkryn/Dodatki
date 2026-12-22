@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Margonem – Profil Online
 // @namespace    margonem-profil-online
-// @version      1.0.0
+// @version      1.0.1
 // @description  Pokazuje na profilu gracza, na której postaci jest teraz online. Odświeża się co minutę.
 // @match        https://www.margonem.pl/profile/view,*
 // @noframes
@@ -34,7 +34,7 @@
       slot: row.querySelector('.world'),
     }))
     .filter((c) => c.id && c.world && c.slot);
-  if (!rows.length) return;
+  if (!rows.length || document.querySelector('.mpo-badge')) return; // drugi egzemplarz (osobna kopia + panel) nic nie robi
 
   const style = document.createElement('style');
   style.textContent = `
